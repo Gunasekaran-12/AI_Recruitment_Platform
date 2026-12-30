@@ -6,7 +6,7 @@ Used for validating API request and response data.
 
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.models.user import UserRole
 
@@ -20,7 +20,7 @@ class UserCreate(BaseModel):
     email: EmailStr
 
     password: str = Field(
-        min_length=6
+        min_length=8
     )
 
     first_name: str
@@ -74,9 +74,7 @@ class UserResponse(BaseModel):
     avatar_url: str | None = None
 
 
-    class Config:
-
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserStatusUpdate(BaseModel):

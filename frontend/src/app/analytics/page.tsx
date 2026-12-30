@@ -198,12 +198,12 @@ export default function AnalyticsPage() {
   const funnelMax = data?.hiring_funnel?.[0]?.count ?? 1;
 
   return (
-    <RoleGuard allowedRoles={["candidate", "recruiter", "admin"]}>
+    <RoleGuard allowedRoles={["candidate", "recruiter", "hr_manager", "hiring_manager", "admin"]}>
       <div className="min-h-screen bg-slate-50/60 font-sans">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
 
           {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div data-tour="analytics-view" className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">Analytics</h1>
               <p className="text-sm text-slate-500 font-medium mt-1">

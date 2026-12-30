@@ -114,6 +114,13 @@ export default function CandidatesPage() {
 
   const [search,setSearch]=useState("");
 
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const q = new URLSearchParams(window.location.search).get("search");
+      if (q) setSearch(q);
+    }
+  }, []);
+
   const [role,setRole]=useState("");
 
   const [location,setLocation]=useState("");
@@ -134,6 +141,8 @@ export default function CandidatesPage() {
   const [scheduleDate, setScheduleDate] = useState("");
   const [scheduleTime, setScheduleTime] = useState("10:00");
   const [interviewType, setInterviewType] = useState("VIDEO");
+  const [scheduleMode, setScheduleMode] = useState<"INVITE" | "SCHEDULE">("INVITE");
+  const [invitationMessage, setInvitationMessage] = useState("");
   const [submittingSchedule, setSubmittingSchedule] = useState(false);
   const [toastMsg, setToastMsg] = useState<{ text: string; type: "success" | "error" } | null>(null);
 
@@ -196,24 +205,44 @@ export default function CandidatesPage() {
     try {
       setSubmittingSchedule(true);
       const datetimeStr = `${scheduleDate}T${scheduleTime}:00Z`;
-      await InterviewService.scheduleInterview({
-        candidate_id: selectedCandidate.candidate_id || selectedCandidate.id,
-        recruiter_id: user?.id,
-        job_id: selectedJobId,
-        application_id: (selectedCandidate as any).application_id || undefined,
-        scheduled_date: datetimeStr,
-        interview_type: "VIDEO",
-        interview_round: scheduleRound,
-        allow_reassign: allowReassign,
-      });
-      setToastMsg({
-        text: allowReassign
-          ? "Interview scheduled / updated successfully! Candidate notified."
-          : "Interview scheduled successfully! Candidate notified.",
-        type: "success"
-      });
+      const candId = selectedCandidate.candidate_id || selectedCandidate.id;
+      const appId = (selectedCandidate as any).application_id || undefined;
+
+      if (scheduleMode === "INVITE") {
+        await InterviewService.inviteCandidate({
+          candidate_id: candId,
+          job_id: selectedJobId,
+          application_id: appId,
+          scheduled_date: datetimeStr,
+          interview_round: scheduleRound,
+          interview_type: "VIDEO",
+          message: invitationMessage || undefined,
+        });
+        setToastMsg({
+          text: "Formal interview invitation dispatched! Candidate can now review, accept, or request reschedule.",
+          type: "success"
+        });
+      } else {
+        await InterviewService.scheduleInterview({
+          candidate_id: candId,
+          recruiter_id: user?.id,
+          job_id: selectedJobId,
+          application_id: appId,
+          scheduled_date: datetimeStr,
+          interview_type: "VIDEO",
+          interview_round: scheduleRound,
+          allow_reassign: allowReassign,
+        });
+        setToastMsg({
+          text: allowReassign
+            ? "Interview scheduled / updated successfully! Candidate notified."
+            : "Interview scheduled successfully! Candidate notified.",
+          type: "success"
+        });
+      }
       setShowScheduleModal(false);
       setSelectedCandidate(null);
+      setInvitationMessage("");
     } catch (err: any) {
       setToastMsg({ text: err?.message || "Failed to schedule interview", type: "error" });
     } finally {
@@ -304,27 +333,15 @@ export default function CandidatesPage() {
 
   },[page,role,location]);
 
-  const filteredCandidates=
-  useMemo(()=>{
-
-      return candidates.filter((candidate)=>{
-
-          const keyword=
-          search.toLowerCase();
-
-          return(
-
-            candidate.headline?.toLowerCase().includes(keyword) ||
-
-            candidate.bio?.toLowerCase().includes(keyword) ||
-
-            candidate.preferred_roles?.join(" ").toLowerCase().includes(keyword)
-
-          );
-
-      });
-
-  },[search,candidates]);
+  const keyword = search.trim().toLowerCase();
+  const filteredCandidates = !keyword
+    ? candidates
+    : candidates.filter((candidate) => (
+        candidate.headline?.toLowerCase().includes(keyword) ||
+        candidate.bio?.toLowerCase().includes(keyword) ||
+        candidate.preferred_roles?.join(" ").toLowerCase().includes(keyword) ||
+        `${candidate.candidate?.first_name || ""} ${candidate.candidate?.last_name || ""}`.toLowerCase().includes(keyword)
+      ));
 
   const totalPages=
   Math.ceil(total/pageSize);
@@ -335,7 +352,7 @@ export default function CandidatesPage() {
 
         {/* Header */}
 
-        <div className="flex items-center justify-between mb-8">
+        <div data-tour="candidates-directory" className="flex items-center justify-between mb-8">
 
           <div>
 
@@ -1349,6 +1366,32 @@ export default function CandidatesPage() {
                 </button>
               </div>
 
+              {/* Mode Selection */}
+              <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setScheduleMode("INVITE")}
+                  className={`py-2 text-xs font-bold rounded-lg transition-all ${
+                    scheduleMode === "INVITE"
+                      ? "bg-white text-violet-700 shadow-sm"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  Send Invitation (Candidate Accepts)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScheduleMode("SCHEDULE")}
+                  className={`py-2 text-xs font-bold rounded-lg transition-all ${
+                    scheduleMode === "SCHEDULE"
+                      ? "bg-white text-violet-700 shadow-sm"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  Direct Schedule (Confirmed)
+                </button>
+              </div>
+
               {/* Candidate Info Profile Box */}
               <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 flex items-start gap-3">
                 <div className="w-10 h-10 rounded-full bg-violet-600 text-white font-bold flex items-center justify-center text-sm shrink-0 shadow-sm">
@@ -1423,25 +1466,38 @@ export default function CandidatesPage() {
                   </select>
                 </div>
 
-                <div className="flex items-center gap-2 p-3 bg-violet-50 rounded-xl border border-violet-100">
-                  <input
-                    type="checkbox"
-                    id="allowReassignSingle"
-                    checked={allowReassign}
-                    onChange={(e) => setAllowReassign(e.target.checked)}
-                    className="w-4 h-4 rounded text-violet-600 focus:ring-violet-500 cursor-pointer"
-                  />
-                  <label htmlFor="allowReassignSingle" className="text-xs font-semibold text-slate-700 cursor-pointer">
-                    Overwrite / reassign existing active interview for this role if one is already scheduled
-                  </label>
-                </div>
+                {scheduleMode === "INVITE" ? (
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 uppercase">Invitation Note (Optional)</label>
+                    <textarea
+                      rows={2}
+                      value={invitationMessage}
+                      onChange={(e) => setInvitationMessage(e.target.value)}
+                      placeholder="e.g. Looking forward to speaking with you! Please let us know if this time suits."
+                      className="w-full mt-1.5 p-3 border rounded-xl bg-slate-50 font-medium text-slate-800 text-xs"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 p-3 bg-violet-50 rounded-xl border border-violet-100">
+                    <input
+                      type="checkbox"
+                      id="allowReassignSingle"
+                      checked={allowReassign}
+                      onChange={(e) => setAllowReassign(e.target.checked)}
+                      className="w-4 h-4 rounded text-violet-600 focus:ring-violet-500 cursor-pointer"
+                    />
+                    <label htmlFor="allowReassignSingle" className="text-xs font-semibold text-slate-700 cursor-pointer">
+                      Overwrite / reassign existing active interview for this role if one is already scheduled
+                    </label>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t">
                 <Button variant="outline" onClick={() => setShowScheduleModal(false)}>Cancel</Button>
                 <Button className="bg-violet-600 hover:bg-violet-700 gap-2 font-bold" onClick={handleConfirmSchedule} disabled={submittingSchedule}>
                   {submittingSchedule ? <Loader2 className="animate-spin" size={16} /> : <Calendar size={16} />}
-                  {allowReassign ? "Confirm & Update Schedule" : "Confirm Schedule"}
+                  {scheduleMode === "INVITE" ? "Send Invitation" : (allowReassign ? "Confirm & Update Schedule" : "Confirm Schedule")}
                 </Button>
               </div>
             </div>

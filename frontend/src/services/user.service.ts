@@ -5,7 +5,7 @@ export interface UserItem {
   email: string;
   first_name: string;
   last_name: string;
-  role: "admin" | "recruiter" | "candidate";
+  role: "admin" | "recruiter" | "hr_manager" | "hiring_manager" | "candidate";
   is_active: boolean;
   is_verified: boolean;
   created_at: string;
@@ -41,6 +41,17 @@ export const UserService = {
 
   updateProfile: async (userId: string, data: { first_name?: string; last_name?: string; company_name?: string; avatar_url?: string }) => {
     const res: any = await api.put(`/users/${userId}`, data);
+    return res?.data || res;
+  },
+
+  adminCreateUser: async (data: {
+    email: string;
+    password: string;
+    first_name: string;
+    last_name: string;
+    role: string;
+  }) => {
+    const res: any = await api.post("/users/admin-create", data);
     return res?.data || res;
   },
 };

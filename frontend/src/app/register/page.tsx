@@ -31,6 +31,10 @@ export default function RegisterPage() {
       setError("Passwords do not match");
       return;
     }
+    if (formData.password.length < 8) {
+      setError("Password must be at least 8 characters long");
+      return;
+    }
     setIsLoading(true);
     setError(null);
     try {
@@ -40,6 +44,7 @@ export default function RegisterPage() {
         first_name: formData.firstName.trim() || formData.firstName,
         last_name: formData.lastName.trim() || formData.lastName,
         role: role,
+        company_name: role === 'recruiter' ? formData.company.trim() : undefined,
       });
       if (response.success && response.data) {
         login(response.data.token, response.data.user);

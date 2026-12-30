@@ -3,13 +3,13 @@
 import React, { useState, useRef, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
-  FiUploadCloud, FiFileText, FiTrash2, FiCheckCircle, FiRefreshCw,
-  FiAlertCircle, FiX, FiDownload, FiEye, FiUser, FiBriefcase, FiBook,
-  FiLoader,
-} from "react-icons/fi";
+  UploadCloud, FileText, Trash2, CheckCircle2, RefreshCw,
+  AlertCircle, X, Download, Eye, Loader2,
+} from "lucide-react";
 import { Button } from "@/components/Button/Button";
 import { useAuth } from "@/hooks/useAuth";
 import { RoleGuard } from "@/components/auth/RoleGuard";
+import { ResumeService } from "@/services/resume.service";
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 interface Toast { id: number; message: string; type: "success" | "error" | "info"; }
@@ -45,9 +45,9 @@ function ToastBar({ toasts, onRemove }: { toasts: Toast[]; onRemove: (id: number
           ${t.type === "success" ? "bg-emerald-50 border-emerald-200 text-emerald-800" :
             t.type === "error" ? "bg-red-50 border-red-200 text-red-800" :
             "bg-blue-50 border-blue-200 text-blue-800"}`}>
-          {t.type === "success" ? <FiCheckCircle size={16} className="shrink-0" /> : t.type === "error" ? <FiAlertCircle size={16} className="shrink-0" /> : <FiEye size={16} className="shrink-0" />}
+          {t.type === "success" ? <CheckCircle2 size={16} className="shrink-0" /> : t.type === "error" ? <AlertCircle size={16} className="shrink-0" /> : <Eye size={16} className="shrink-0" />}
           <span className="flex-1">{t.message}</span>
-          <button onClick={() => onRemove(t.id)} className="opacity-60 hover:opacity-100 cursor-pointer"><FiX size={14} /></button>
+          <button onClick={() => onRemove(t.id)} className="opacity-60 hover:opacity-100 cursor-pointer"><X size={14} /></button>
         </div>
       ))}
     </div>
@@ -61,18 +61,18 @@ function DeleteConfirmModal({ fileName, onConfirm, onCancel }: { fileName: strin
       <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={onCancel} />
       <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-sm border border-slate-100 p-6">
         <div className="flex items-center gap-3 mb-4">
-          <div className="p-3 bg-red-50 rounded-xl border border-red-100"><FiTrash2 size={20} className="text-red-600" /></div>
+          <div className="p-3 bg-red-50 rounded-xl border border-red-100"><Trash2 size={20} className="text-red-600" /></div>
           <div>
             <h3 className="text-base font-bold text-slate-800">Delete Resume</h3>
             <p className="text-xs text-slate-400 font-medium mt-0.5">This action cannot be undone</p>
           </div>
         </div>
         <p className="text-sm text-slate-600 font-medium mb-6">
-          Are you sure you want to delete <span className="font-bold text-slate-800">"{fileName}"</span>?
+          Are you sure you want to delete <span className="font-bold text-slate-800">&ldquo;{fileName}&rdquo;</span>?
         </p>
         <div className="flex gap-3">
           <Button variant="outline" onClick={onCancel} className="flex-1">Cancel</Button>
-          <Button variant="danger" onClick={onConfirm} className="flex-1" leftIcon={<FiTrash2 size={14} />}>Delete</Button>
+          <Button variant="danger" onClick={onConfirm} className="flex-1" leftIcon={<Trash2 size={14} />}>Delete</Button>
         </div>
       </div>
     </div>
@@ -112,14 +112,9 @@ export default function UploadPage() {
     const fetchResumes = async () => {
       try {
         setLoadingExisting(true);
-        const token = localStorage.getItem("token");
-        const res = await fetch(`${API_BASE}/resumes?page=1&size=10`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) throw new Error("Failed to load resumes");
-        const data = await res.json();
-        setExistingResumes(data.items ?? []);
-      } catch (err: any) {
+        const data = await ResumeService.listMyResumes(1, 10);
+        setExistingResumes(data?.items ?? []);
+      } catch {
         // Non-fatal — user may not have resumes yet
       } finally {
         setLoadingExisting(false);
@@ -170,29 +165,10 @@ export default function UploadPage() {
   const handleUpload = async () => {
     if (!file) return;
     setIsUploading(true);
-    setUploadProgress(10);
+    setUploadProgress(25);
 
     try {
-      const token = localStorage.getItem("token");
-      const formData = new FormData();
-      formData.append("file", file);
-
-      setUploadProgress(30);
-
-      const res = await fetch(`${API_BASE}/resumes/upload`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      });
-
-      setUploadProgress(70);
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || `Upload failed (${res.status})`);
-      }
-
-      const data: ResumeRecord = await res.json();
+      const data: ResumeRecord = await ResumeService.uploadResume(file);
       setUploadProgress(100);
       setUploadedResume(data);
       setUploadComplete(true);
@@ -209,12 +185,7 @@ export default function UploadPage() {
   // ─── Delete resume ─────────────────────────────────────────────────────────
   const handleDelete = async (resumeId: string) => {
     try {
-      const token = localStorage.getItem("token");
-      const res = await fetch(`${API_BASE}/resumes/${resumeId}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error("Delete failed");
+      await ResumeService.deleteResume(resumeId);
       setExistingResumes((prev) => prev.filter((r) => r.id !== resumeId));
       if (uploadedResume?.id === resumeId) {
         setUploadedResume(null);
@@ -270,7 +241,7 @@ export default function UploadPage() {
               </p>
             </div>
             {uploadComplete && (
-              <Button variant="outline" size="sm" leftIcon={<FiEye size={14} />} onClick={() => router.push("/profile")}>
+              <Button variant="outline" size="sm" leftIcon={<Eye size={14} />} onClick={() => router.push("/profile")}>
                 View Profile
               </Button>
             )}
@@ -278,7 +249,7 @@ export default function UploadPage() {
 
           {/* Info banner */}
           <div className="bg-violet-50 border border-violet-100 rounded-2xl p-4 flex items-start gap-3">
-            <FiCheckCircle size={16} className="text-violet-600 mt-0.5 shrink-0" />
+            <CheckCircle2 size={16} className="text-violet-600 mt-0.5 shrink-0" />
             <div>
               <p className="text-sm font-bold text-violet-800">Accepted formats: PDF, DOCX</p>
               <p className="text-xs text-violet-600 font-medium mt-0.5">Maximum file size: {MAX_SIZE_MB}MB · Your data is encrypted and stored securely</p>
@@ -286,7 +257,7 @@ export default function UploadPage() {
           </div>
 
           {/* Upload card */}
-          <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 sm:p-8">
+          <div data-tour="resume-upload" className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 sm:p-8">
             {!file ? (
               /* Drop zone */
               <div
@@ -296,7 +267,7 @@ export default function UploadPage() {
                   ${dragActive ? "border-violet-500 bg-violet-50/50 scale-[1.01]" : fileError ? "border-red-300 bg-red-50/30" : "border-slate-200 hover:border-violet-300 hover:bg-violet-50/20"}`}
               >
                 <div className={`p-5 rounded-2xl mb-4 shadow-sm border ${dragActive ? "bg-violet-100 border-violet-200 text-violet-600" : "bg-white border-slate-100 text-violet-600"}`}>
-                  <FiUploadCloud size={36} />
+                  <UploadCloud size={36} />
                 </div>
                 <h3 className="text-lg font-bold text-slate-800 mb-1">
                   {dragActive ? "Drop it here!" : "Drag & drop your resume"}
@@ -309,7 +280,7 @@ export default function UploadPage() {
                 </div>
                 {fileError && (
                   <div className="mt-4 flex items-center gap-2 text-red-600 text-sm font-semibold">
-                    <FiAlertCircle size={15} />{fileError}
+                    <AlertCircle size={15} />{fileError}
                   </div>
                 )}
               </div>
@@ -319,7 +290,7 @@ export default function UploadPage() {
                 <div className={`flex items-center justify-between p-4 rounded-xl border ${uploadComplete ? "bg-emerald-50 border-emerald-200" : "bg-slate-50 border-slate-200"}`}>
                   <div className="flex items-center gap-3.5 min-w-0">
                     <div className={`p-3 rounded-xl border ${uploadComplete ? "bg-white border-emerald-200 text-emerald-600" : "bg-white border-slate-200 text-violet-600"}`}>
-                      <FiFileText size={22} />
+                      <FileText size={22} />
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-slate-800 truncate">{file.name}</p>
@@ -339,7 +310,7 @@ export default function UploadPage() {
                           className="p-2 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-xl transition-colors cursor-pointer"
                           title="Download"
                         >
-                          <FiDownload size={16} />
+                          <Download size={16} />
                         </a>
                       )}
                       <button
@@ -347,7 +318,7 @@ export default function UploadPage() {
                         className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
                         title="Remove"
                       >
-                        <FiTrash2 size={16} />
+                        <Trash2 size={16} />
                       </button>
                     </div>
                   )}
@@ -379,7 +350,7 @@ export default function UploadPage() {
                     <Button
                       onClick={handleUpload}
                       className="bg-gradient-to-r from-violet-600 to-indigo-600 border-0 hover:from-violet-700 hover:to-indigo-700"
-                      leftIcon={<FiUploadCloud size={15} />}
+                      leftIcon={<UploadCloud size={15} />}
                     >
                       Upload Resume
                     </Button>
@@ -389,8 +360,8 @@ export default function UploadPage() {
                 {/* Post-upload actions */}
                 {uploadComplete && !isUploading && (
                   <div className="flex flex-col sm:flex-row justify-between gap-3 pt-2 border-t border-slate-50">
-                    <Button variant="outline" onClick={handleReplace} leftIcon={<FiRefreshCw size={14} />}>Replace Resume</Button>
-                    <Button onClick={() => router.push("/profile")} leftIcon={<FiCheckCircle size={14} />}
+                    <Button variant="outline" onClick={handleReplace} leftIcon={<RefreshCw size={14} />}>Replace Resume</Button>
+                    <Button onClick={() => router.push("/profile")} leftIcon={<CheckCircle2 size={14} />}
                       className="bg-gradient-to-r from-emerald-600 to-green-600 border-0">
                       View Profile
                     </Button>
@@ -405,7 +376,7 @@ export default function UploadPage() {
             <div className="bg-white rounded-2xl border border-emerald-100 shadow-sm overflow-hidden">
               <div className="flex items-center gap-3 px-6 py-4 border-b border-emerald-50 bg-emerald-50/40">
                 <div className="p-2 bg-emerald-100 rounded-xl border border-emerald-200">
-                  <FiCheckCircle size={16} className="text-emerald-700" />
+                  <CheckCircle2 size={16} className="text-emerald-700" />
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-800">Resume Uploaded Successfully</h3>
@@ -443,14 +414,14 @@ export default function UploadPage() {
               <div className="divide-y divide-slate-50">
                 {loadingExisting ? (
                   <div className="py-8 flex items-center justify-center text-slate-400 gap-2">
-                    <FiLoader size={16} className="animate-spin" />
+                    <Loader2 size={16} className="animate-spin" />
                     <span className="text-sm font-medium">Loading resumes...</span>
                   </div>
                 ) : existingResumes.map((resume) => (
                   <div key={resume.id} className="flex items-center justify-between px-6 py-4 hover:bg-slate-50 transition-colors">
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="p-2.5 bg-violet-50 border border-violet-100 rounded-xl text-violet-600 shrink-0">
-                        <FiFileText size={16} />
+                        <FileText size={16} />
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
@@ -474,14 +445,14 @@ export default function UploadPage() {
                         className="p-2 text-slate-400 hover:text-violet-600 hover:bg-violet-50 rounded-xl transition-colors"
                         title="Download"
                       >
-                        <FiDownload size={15} />
+                        <Download size={15} />
                       </a>
                       <button
                         onClick={() => setShowDeleteConfirm(resume.id)}
                         className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
                         title="Delete"
                       >
-                        <FiTrash2 size={15} />
+                        <Trash2 size={15} />
                       </button>
                     </div>
                   </div>

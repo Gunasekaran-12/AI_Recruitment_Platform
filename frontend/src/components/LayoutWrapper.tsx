@@ -6,6 +6,7 @@ import type { User } from "@/types";
 import { AuthService } from "@/services";
 import { Navbar } from "./Navbar/Navbar";
 import { Sidebar } from "./Sidebar/Sidebar";
+import { OnboardingManager } from "./onboarding/OnboardingManager";
 import { StorageUtil } from "@/utils/storage";
 
 
@@ -72,6 +73,8 @@ export const useSidebarContext = () => {
 export const getRoleDashboardUrl = (role?: string): string => {
   const r = role?.toLowerCase();
   if (r === "admin") return "/admin/dashboard";
+  if (r === "hr_manager") return "/hr/dashboard";
+  if (r === "hiring_manager") return "/hiring-manager/dashboard";
   if (r === "recruiter") return "/recruiter/dashboard";
   return "/candidate/dashboard";
 };
@@ -224,13 +227,18 @@ const updateUser = (userData: Partial<User>) => {
 
 const isAuthPage =
   pathname === "/login" ||
-  pathname === "/register";
+  pathname === "/register" ||
+  pathname === "/forgot-password";
 
 const isInterviewRoomPage = Boolean(
   pathname?.includes("/interviews/") && pathname?.split("/").length > 3
 );
 
-const isPublicPage = isAuthPage || pathname === "/unauthorized";
+const isPublicPage =
+  isAuthPage ||
+  pathname === "/unauthorized" ||
+  pathname === "/terms" ||
+  pathname === "/privacy";
 const hideNavigationLayout = isAuthPage || isInterviewRoomPage;
 
 
@@ -331,6 +339,8 @@ closeMobile
 
 
 <main className="flex-1 overflow-x-hidden transition-all duration-300">
+
+<OnboardingManager />
 
 {children}
 

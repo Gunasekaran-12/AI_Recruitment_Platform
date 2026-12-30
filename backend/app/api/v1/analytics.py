@@ -13,7 +13,7 @@ from sqlalchemy import func, select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
-from app.dependencies.auth import get_current_active_user, require_admin, require_recruiter
+from app.dependencies.auth import get_current_active_user, require_admin, require_hiring_team, require_recruiter
 from app.models.user import User, UserRole
 from app.models.company import Company
 from app.models.candidate_profile import CandidateProfile
@@ -360,7 +360,7 @@ async def get_analytics_summary(
 )
 async def get_recruiter_analytics(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_recruiter),
+    current_user: User = Depends(require_hiring_team),
 ) -> dict:
     # 1. Recruiter Info
     recruiter_info = {
@@ -373,13 +373,13 @@ async def get_recruiter_analytics(
     company_stmt = select(Company).where(
         Company.created_by == current_user.id,
         Company.deleted_at.is_(None)
-    )
+    ).order_by(Company.created_at.desc()).limit(1)
     company_res = await db.execute(company_stmt)
-    company = company_res.scalar_one_or_none()
+    company = company_res.scalars().first()
     if not company:
-        fallback_stmt = select(Company).where(Company.deleted_at.is_(None))
+        fallback_stmt = select(Company).where(Company.deleted_at.is_(None)).order_by(Company.created_at.desc()).limit(1)
         fallback_res = await db.execute(fallback_stmt)
-        company = fallback_res.scalar_one_or_none()
+        company = fallback_res.scalars().first()
 
     company_info = {
         "name": company.name if company else "AI Recruitment Corp",

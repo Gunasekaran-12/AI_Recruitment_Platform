@@ -5,12 +5,15 @@ export interface User {
   lastName?: string;
   first_name?: string;
   last_name?: string;
-  role: "CANDIDATE" | "RECRUITER" | "ADMIN";
+  role: "CANDIDATE" | "RECRUITER" | "HR_MANAGER" | "HIRING_MANAGER" | "ADMIN" | "candidate" | "recruiter" | "hr_manager" | "hiring_manager" | "admin";
   avatar?: string;
   company_name?: string | null;
   profile_completeness?: number | null;
   availability_status?: string | null;
   avatar_url?: string | null;
+  is_verified?: boolean;
+  created_at?: string;
+  updated_at?: string;
   createdAt: string;
   updatedAt: string;
 }

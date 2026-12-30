@@ -31,6 +31,12 @@ class InterviewEvent(Base):
         index=True,
     )
 
+    candidate_id: Mapped[str | None] = mapped_column(
+        String(36),
+        nullable=True,
+        index=True,
+    )
+
     # Event type: tab_switch, focus_lost, focus_gained, multiple_faces, face_not_detected,
     #             audio_noise, connection_interrupted, reconnected, screen_share_detected, etc.
     event_type: Mapped[str] = mapped_column(
@@ -45,6 +51,17 @@ class InterviewEvent(Base):
         nullable=False,
     )
 
+    confidence_score: Mapped[float | None] = mapped_column(
+        Float,
+        nullable=True,
+    )
+
+    processing_status: Mapped[str] = mapped_column(
+        String(30),
+        default="RECORDED",
+        nullable=False,
+    )
+
     # Optional duration of the event in seconds (for focus_lost, etc.)
     duration: Mapped[float | None] = mapped_column(
         Float,
@@ -56,6 +73,11 @@ class InterviewEvent(Base):
         Text,
         nullable=True,
     )
+
+    # Candidate appeal & human review
+    candidate_explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Additional structured event metadata (JSON)
     event_metadata: Mapped[dict | None] = mapped_column(

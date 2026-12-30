@@ -67,13 +67,14 @@ class ResumeService:
                 detail="Only candidates or administrators can upload resumes."
             )
 
-        # 1. Validate File Extension
-        original_name = file.filename or "resume.pdf"
+        # 1. Validate File Extension & Sanitize Filename
+        raw_name = os.path.basename(file.filename or "resume.pdf")
+        original_name = "".join(c for c in raw_name if c.isalnum() or c in "._- ").strip() or "resume.pdf"
         _, ext = os.path.splitext(original_name.lower())
         if ext not in ALLOWED_EXTENSIONS:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Unsupported file extension. Only PDF and DOCX files are allowed."
+                detail="Unsupported file extension. Only PDF and DOCX files are allowed."
             )
 
         # 2. Validate MIME Type
@@ -84,16 +85,45 @@ class ResumeService:
                 detail="Invalid file format/MIME type."
             )
 
-        # 3. Validate File Size
-        # Read contents to check size (UploadFile.file is a SpooledTemporaryFile)
+        # 3. Validate File Size & Magic Signature (blocks executable/script spoofing)
         contents = await file.read()
         file_size = len(contents)
+        if file_size == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded file is empty."
+            )
         if file_size > settings.MAX_UPLOAD_SIZE:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"File too large. Maximum allowed size is {settings.MAX_UPLOAD_SIZE / (1024 * 1024):.1f}MB."
             )
-        # Reset file cursor for any future reads
+        if ext == ".pdf":
+            if not contents.lstrip()[:16].startswith(b"%PDF-"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid PDF file signature."
+                )
+        elif ext == ".docx":
+            import io
+            import zipfile
+            if not contents.startswith(b"PK\x03\x04"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid DOCX archive signature."
+                )
+            try:
+                with zipfile.ZipFile(io.BytesIO(contents), "r") as zf:
+                    if "word/document.xml" not in zf.namelist():
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Uploaded archive is not a valid DOCX document."
+                        )
+            except zipfile.BadZipFile:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Corrupt DOCX archive."
+                )
         await file.seek(0)
 
         # Ensure upload directory exists
@@ -235,13 +265,21 @@ class ResumeService:
         # Authorize access
         await self._verify_resume_access(db, resume, current_user)
 
-        if not os.path.exists(resume.file_path):
+        upload_root = os.path.realpath(settings.UPLOAD_DIRECTORY)
+        resolved_path = os.path.realpath(resume.file_path)
+        if not resolved_path.startswith(upload_root + os.sep) and resolved_path != upload_root:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid storage path for resume file."
+            )
+
+        if not os.path.exists(resolved_path):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Physical resume file missing on server."
             )
 
-        return resume.file_path, resume.original_file_name
+        return resolved_path, resume.original_file_name
 
     async def update_resume(
         self,
@@ -344,29 +382,28 @@ class ResumeService:
         """
         Internal checker helper for security:
         - Candidate owner has access.
+        - Admin, HR Manager, and Hiring Manager have authorized access.
         - Recruiter who owns a job application matching this resume_id has access.
-        - Admin has access.
         """
-        user_role_str = user.role.value if hasattr(user.role, "value") else str(user.role)
-        if user_role_str == UserRole.ADMIN.value:
+        from sqlalchemy import select
+        from app.models.job_application import JobApplication
+
+        user_role_str = (user.role.value if hasattr(user.role, "value") else str(user.role)).lower()
+        if user_role_str in {UserRole.ADMIN.value, UserRole.HR_MANAGER.value, UserRole.HIRING_MANAGER.value}:
             return
 
-        if resume.candidate_id == user.id:
+        if str(resume.candidate_id) == str(user.id):
             return
 
         if user_role_str == UserRole.RECRUITER.value:
-            # Check if this resume was submitted to any job applications where recruiter is the owner
-            # We filter by resume_id and recruiter_id
-            apps, total = await self.application_repo.list_and_search(
-                db=db,
-                recruiter_id=user.id,
-                page=1,
-                size=1
-            )
-            # Find if target application contains this resume_id
-            for app in apps:
-                if app.resume_id == resume.id:
-                    return
+            stmt = select(JobApplication.id).where(
+                JobApplication.resume_id == resume.id,
+                JobApplication.recruiter_id == str(user.id),
+                JobApplication.deleted_at.is_(None),
+            ).limit(1)
+            res = await db.execute(stmt)
+            if res.scalar_one_or_none() is not None:
+                return
 
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

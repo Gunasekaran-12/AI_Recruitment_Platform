@@ -437,7 +437,7 @@ export default function AdminProfilePage() {
                       </div>
                       <div className="text-right text-xs text-slate-400 font-medium shrink-0 flex items-center gap-1">
                         <Clock size={12} />
-                        <span>{new Date(log.created_at || Date.now()).toLocaleTimeString()}</span>
+                        <span>{log.created_at ? new Date(log.created_at).toLocaleTimeString() : "—"}</span>
                       </div>
                     </div>
                   ))}

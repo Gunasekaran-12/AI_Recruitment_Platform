@@ -1,50 +1,135 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Bell, Search, User as UserIcon, LogOut, X, CheckCheck,
-  Briefcase, Calendar, Star, FileText, ChevronDown, PanelLeftClose, PanelLeftOpen,
+  Briefcase, Calendar, Star, FileText, ChevronDown, PanelLeftClose, PanelLeftOpen, Sparkles,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useSidebarContext } from '@/components/LayoutWrapper';
+import { NotificationService, type NotificationItem } from '@/services/notification.service';
 
-interface Notification {
-  id: number;
+interface NavNotification {
+  id: string;
   title: string;
   message: string;
   time: string;
   isRead: boolean;
-  type: 'application' | 'interview' | 'job' | 'score' | 'offer';
+  link?: string;
   icon: React.ElementType;
   iconBg: string;
 }
 
-const INITIAL_NOTIFS: Notification[] = [
-  { id: 1, title: "Interview Scheduled", message: "Your interview for Senior Frontend Engineer is set for tomorrow at 10 AM.", time: "30m ago", isRead: false, type: "interview", icon: Calendar, iconBg: "bg-violet-100 text-violet-600" },
-  { id: 2, title: "Application Viewed", message: "TechNova Solutions viewed your application for Product Manager.", time: "2h ago", isRead: false, type: "application", icon: FileText, iconBg: "bg-blue-100 text-blue-600" },
-  { id: 3, title: "New Job Match", message: "12 new jobs match your profile! See what's new in Engineering.", time: "5h ago", isRead: false, type: "job", icon: Briefcase, iconBg: "bg-emerald-100 text-emerald-600" },
-  { id: 4, title: "Resume Score Updated", message: "Your resume achieved a 94% match score for ML Engineer at AI Core.", time: "1d ago", isRead: true, type: "score", icon: Star, iconBg: "bg-amber-100 text-amber-600" },
-  { id: 5, title: "Offer Received", message: "Congratulations! DataFlow Systems has extended an offer for Data Engineer.", time: "2d ago", isRead: true, type: "offer", icon: CheckCheck, iconBg: "bg-emerald-100 text-emerald-600" },
-];
+const mapNotificationItem = (item: NotificationItem): NavNotification => {
+  const t = (item.type || "").toUpperCase();
+  let icon: React.ElementType = Bell;
+  let iconBg = "bg-slate-100 text-slate-600";
+  if (t.includes("INVITATION") || t.includes("INTERVIEW")) {
+    icon = Calendar;
+    iconBg = "bg-violet-100 text-violet-600";
+  } else if (t.includes("APPLICATION") || t.includes("SHORTLISTED") || t.includes("HIRED") || t.includes("OFFER")) {
+    icon = Briefcase;
+    iconBg = "bg-emerald-100 text-emerald-600";
+  } else if (t.includes("EVALUATION") || t.includes("SCORE")) {
+    icon = Sparkles;
+    iconBg = "bg-amber-100 text-amber-600";
+  }
+  const timeStr = item.created_at
+    ? new Date(item.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+    : "Just now";
+  return {
+    id: item.id,
+    title: item.title,
+    message: item.message,
+    time: timeStr,
+    isRead: item.is_read,
+    link: item.link,
+    icon,
+    iconBg,
+  };
+};
 
 export const Navbar = () => {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
-  const [notifications, setNotifications] = useState<Notification[]>(INITIAL_NOTIFS);
+  const [searchTerm, setSearchTerm] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [notifications, setNotifications] = useState<NavNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const pathname = usePathname();
   const router = useRouter();
-  const { logout, user } = useAuth();
+  const { logout, user, isAuthenticated } = useAuth();
   const { isCollapsed, toggleCollapsed, toggleMobile } = useSidebarContext();
+
+  const loadNotifications = useCallback(async () => {
+    if (!isAuthenticated || !user?.id) return;
+    try {
+      const res: any = await NotificationService.getMyNotifications(1, 15);
+      const items: NotificationItem[] = res?.items || [];
+      setNotifications(items.map(mapNotificationItem));
+      setUnreadCount(res?.unread_count ?? items.filter((i) => !i.is_read).length);
+    } catch {
+      // Silently ignore transient polling failures
+    }
+  }, [isAuthenticated, user?.id]);
+
+  useEffect(() => {
+    loadNotifications();
+    const interval = setInterval(loadNotifications, 30000);
+    return () => clearInterval(interval);
+  }, [loadNotifications]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   if (pathname === '/login' || pathname === '/register') return null;
 
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
-  const markAllRead = () => setNotifications((ns) => ns.map((n) => ({ ...n, isRead: true })));
-  const markRead = (id: number) => setNotifications((ns) => ns.map((n) => n.id === id ? { ...n, isRead: true } : n));
-  const clearNotif = (id: number) => setNotifications((ns) => ns.filter((n) => n.id !== id));
+  const handleGlobalSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchTerm.trim();
+    const roleLower = String(user?.role || "").toLowerCase();
+    const targetBase = ["recruiter", "hr_manager", "hiring_manager", "admin"].includes(roleLower)
+      ? "/candidates"
+      : "/jobs";
+    if (!q) {
+      router.push(targetBase);
+      return;
+    }
+    const param = targetBase === "/candidates" ? "search" : "keyword";
+    router.push(`${targetBase}?${param}=${encodeURIComponent(q)}`);
+    searchInputRef.current?.blur();
+  };
+
+  const markAllRead = async () => {
+    try {
+      await NotificationService.markAllAsRead();
+      setNotifications((ns) => ns.map((n) => ({ ...n, isRead: true })));
+      setUnreadCount(0);
+    } catch {}
+  };
+  const markRead = async (id: string, link?: string) => {
+    try {
+      await NotificationService.markAsRead(id);
+      setNotifications((ns) => ns.map((n) => n.id === id ? { ...n, isRead: true } : n));
+      setUnreadCount((c) => Math.max(0, c - 1));
+    } catch {}
+    if (link) {
+      setIsNotifOpen(false);
+      router.push(link);
+    }
+  };
+  const dismissNotif = (id: string) => setNotifications((ns) => ns.filter((n) => n.id !== id));
   const closeAll = () => { setIsNotifOpen(false); setIsProfileOpen(false); };
 
   const firstName = user?.first_name || user?.firstName || "";
@@ -98,20 +183,27 @@ export const Navbar = () => {
         </div>
 
         {/* Search Bar */}
-        <div className={`flex-1 max-w-md hidden md:flex items-center relative transition-all duration-200 ${isSearchFocused ? "max-w-lg" : ""}`}>
+        <form
+          onSubmit={handleGlobalSearchSubmit}
+          className={`flex-1 max-w-md hidden md:flex items-center relative transition-all duration-200 ${isSearchFocused ? "max-w-lg" : ""}`}
+        >
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={16} />
           <input
+            ref={searchInputRef}
             type="text"
-            placeholder="Search jobs, candidates, or companies..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Search jobs or candidates... (Press Enter)"
+            aria-label="Global search"
             onFocus={() => setIsSearchFocused(true)}
             onBlur={() => setIsSearchFocused(false)}
-            className={`w-full h-10 pl-10 pr-4 rounded-full bg-slate-50 border transition-all text-sm text-slate-800 placeholder:text-slate-400 outline-none font-medium
+            className={`w-full h-10 pl-10 pr-12 rounded-full bg-slate-50 border transition-all text-sm text-slate-800 placeholder:text-slate-400 outline-none font-medium
               ${isSearchFocused ? "bg-white border-violet-400 ring-4 ring-violet-500/10 shadow-sm" : "border-transparent hover:bg-slate-100"}`}
           />
-          <span className={`absolute right-3.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400 pointer-events-none transition-opacity ${isSearchFocused ? "opacity-0" : "opacity-100"}`}>
+          <span className={`absolute right-3.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400 pointer-events-none transition-opacity ${isSearchFocused || searchTerm ? "opacity-0" : "opacity-100"}`}>
             ⌘K
           </span>
-        </div>
+        </form>
 
         {/* Right Actions */}
         <div className="flex items-center gap-2">
@@ -163,7 +255,7 @@ export const Navbar = () => {
                       notifications.map((n) => (
                         <div
                           key={n.id}
-                          onClick={() => markRead(n.id)}
+                          onClick={() => markRead(n.id, n.link)}
                           className={`flex items-start gap-3 px-4 py-3.5 cursor-pointer transition-colors hover:bg-slate-50 group ${!n.isRead ? "bg-violet-50/40" : ""}`}
                         >
                           <div className={`w-9 h-9 ${n.iconBg} rounded-xl flex items-center justify-center shrink-0 mt-0.5`}>
@@ -175,7 +267,7 @@ export const Navbar = () => {
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {!n.isRead && <div className="w-1.5 h-1.5 bg-violet-500 rounded-full shrink-0" />}
                                 <button
-                                  onClick={(e) => { e.stopPropagation(); clearNotif(n.id); }}
+                                  onClick={(e) => { e.stopPropagation(); dismissNotif(n.id); }}
                                   className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-slate-200 text-slate-400 transition-all cursor-pointer"
                                 >
                                   <X size={10} />
@@ -295,7 +387,7 @@ export const Navbar = () => {
 
                     {/* Notifications */}
                     <button
-                      onClick={() => { closeAll(); router.push("/notifications"); }}
+                      onClick={() => { closeAll(); router.push("/candidate/notifications"); }}
                       className="w-full flex items-center px-4 py-2.5 text-sm text-slate-600 hover:bg-slate-50 hover:text-violet-700 font-semibold transition-colors gap-2.5 cursor-pointer text-left"
                     >
                       <Bell size={15} className="text-slate-400" />

@@ -1,38 +1,35 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 
 type Theme = "light" | "dark" | "system";
 
+function applyThemeToDocument(newTheme: Theme) {
+  if (typeof window === "undefined") return;
+  const root = window.document.documentElement;
+  root.classList.remove("light", "dark");
+
+  if (newTheme === "system") {
+    const systemTheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    root.classList.add(systemTheme);
+  } else {
+    root.classList.add(newTheme);
+  }
+}
+
 export const useTheme = () => {
-  const [theme, setTheme] = useState<Theme>("system");
+  const [theme, setTheme] = useState<Theme>(() => {
+    if (typeof window === "undefined") return "system";
+    return (localStorage.getItem("theme") as Theme | null) || "system";
+  });
 
   useEffect(() => {
-    // Check local storage or system preference on mount
-    const savedTheme = localStorage.getItem("theme") as Theme | null;
-    if (savedTheme) {
-      setTheme(savedTheme);
-      applyTheme(savedTheme);
-    } else {
-      applyTheme("system");
-    }
-  }, []);
+    applyThemeToDocument(theme);
+  }, [theme]);
 
-  const applyTheme = (newTheme: Theme) => {
-    const root = window.document.documentElement;
-    root.classList.remove("light", "dark");
-
-    if (newTheme === "system") {
-      const systemTheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-      root.classList.add(systemTheme);
-    } else {
-      root.classList.add(newTheme);
-    }
-  };
-
-  const changeTheme = (newTheme: Theme) => {
+  const changeTheme = useCallback((newTheme: Theme) => {
     setTheme(newTheme);
     localStorage.setItem("theme", newTheme);
-    applyTheme(newTheme);
-  };
+    applyThemeToDocument(newTheme);
+  }, []);
 
   return { theme, changeTheme };
 };

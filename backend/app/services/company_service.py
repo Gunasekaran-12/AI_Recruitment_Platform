@@ -61,6 +61,28 @@ class CompanyService:
         company = await self.company_repo.create(db, payload)
         return CompanyResponse.model_validate(company)
 
+    async def get_my_company(
+        self,
+        db: AsyncSession,
+        current_user: User
+    ) -> CompanyResponse | None:
+        """
+        Retrieves company created by or associated with the current recruiter.
+        """
+        from sqlalchemy import select
+        from app.models.company import Company
+        stmt = (
+            select(Company)
+            .where(Company.created_by == current_user.id, Company.deleted_at.is_(None))
+            .order_by(Company.created_at.desc())
+            .limit(1)
+        )
+        res = await db.execute(stmt)
+        company = res.scalars().first()
+        if not company:
+            return None
+        return CompanyResponse.model_validate(company)
+
     async def get_company_by_id(
         self,
         db: AsyncSession,

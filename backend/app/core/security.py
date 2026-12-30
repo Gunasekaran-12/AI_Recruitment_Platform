@@ -5,6 +5,7 @@ Handles password hashing, password verification, and JWT (JSON Web Token) creati
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
+import uuid
 
 from jose import JWTError, jwt
 from passlib.context import CryptContext
@@ -68,7 +69,8 @@ def create_access_token(
     to_encode.update({
         "exp": expire,
         "iat": now,
-        "type": "access"
+        "type": "access",
+        "jti": str(uuid.uuid4()),
     })
     
     return jwt.encode(
@@ -103,7 +105,8 @@ def create_refresh_token(
     to_encode.update({
         "exp": expire,
         "iat": now,
-        "type": "refresh"
+        "type": "refresh",
+        "jti": str(uuid.uuid4()),
     })
     
     return jwt.encode(

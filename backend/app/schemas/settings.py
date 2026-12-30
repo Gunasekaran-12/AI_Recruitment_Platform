@@ -4,7 +4,7 @@ User Settings Pydantic Schemas
 
 from datetime import datetime
 from typing import Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class NotificationsSchema(BaseModel):
@@ -56,8 +56,7 @@ class UserSettingsResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserSettingsUpdate(BaseModel):
@@ -80,8 +79,7 @@ class LoginHistoryItem(BaseModel):
     date: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ActiveSessionItem(BaseModel):

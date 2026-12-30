@@ -62,7 +62,7 @@ export default function AdminAuditLogsPage() {
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
           
           {/* HEADER */}
-          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-800 text-white shadow-2xl relative overflow-hidden">
+          <div data-tour="admin-audit" className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-800 text-white shadow-2xl relative overflow-hidden">
             <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
               <div>
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-violet-300 bg-white/10 px-3.5 py-1.5 rounded-full border border-white/15 w-fit mb-3 backdrop-blur-md">

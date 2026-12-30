@@ -93,8 +93,8 @@ class CandidateProfileService:
         """
         Retrieves a candidate profile by candidate ID. Accessible by recruiter/admin.
         """
-        user_role = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
-        if user_role not in (UserRole.ADMIN.value, UserRole.RECRUITER.value) and current_user.id != candidate_id:
+        user_role = (current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)).lower()
+        if user_role not in (UserRole.ADMIN.value, UserRole.RECRUITER.value, UserRole.HR_MANAGER.value, UserRole.HIRING_MANAGER.value) and str(current_user.id) != str(candidate_id):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have permission to view this profile."
@@ -230,11 +230,11 @@ class CandidateProfileService:
         """
         Searches candidate profiles. Available to recruiters and admins.
         """
-        user_role = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
-        if user_role not in (UserRole.ADMIN.value, UserRole.RECRUITER.value):
+        user_role = (current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)).lower()
+        if user_role not in (UserRole.ADMIN.value, UserRole.RECRUITER.value, UserRole.HR_MANAGER.value, UserRole.HIRING_MANAGER.value):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only recruiters and admins can search candidates."
+                detail="Only hiring team members and admins can search candidates."
             )
 
         profiles, total = await self.profile_repo.search_candidates(

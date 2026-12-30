@@ -79,11 +79,32 @@ export default function CandidateInterviewRoomPage() {
   const [cameraEnabled, setCameraEnabled] = useState(true);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
 
-  // Clean shutdown of camera and mic tracks
+  const [screenShareActive, setScreenShareActive] = useState(false);
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
+  const [browserSupported, setBrowserSupported] = useState(true);
+  const [permissionWarning, setPermissionWarning] = useState<string | null>(null);
+  const [monitoringCounts, setMonitoringCounts] = useState({
+    tabVisibilityChanges: 0,
+    windowFocusChanges: 0,
+    fullscreenExits: 0,
+    screenShareStops: 0,
+  });
+  const [loggedEvents, setLoggedEvents] = useState<any[]>([]);
+  const [appealNotes, setAppealNotes] = useState<Record<string, string>>({});
+  const [submittingAppealId, setSubmittingAppealId] = useState<string | null>(null);
+  const [reconnectCount, setReconnectCount] = useState(0);
+
+  // Clean shutdown of camera, mic, and screen-share tracks
   const stopMediaTracks = useCallback(() => {
     if (cameraStream) {
       cameraStream.getTracks().forEach((track) => track.stop());
       setCameraStream(null);
+    }
+    if (screenStream) {
+      screenStream.getTracks().forEach((track) => track.stop());
+      setScreenStream(null);
+      setScreenShareActive(false);
     }
     if (videoRef.current) {
       videoRef.current.srcObject = null;
@@ -94,7 +115,20 @@ export default function CandidateInterviewRoomPage() {
     if (audioElementRef.current) {
       audioElementRef.current.pause();
     }
-  }, [cameraStream]);
+  }, [cameraStream, screenStream]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setBrowserSupported(Boolean(typeof navigator?.mediaDevices?.getUserMedia === "function" && typeof WebSocket !== "undefined"));
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   // Transcript & Questions
   const [currentQuestion, setCurrentQuestion] = useState("");
@@ -132,41 +166,47 @@ export default function CandidateInterviewRoomPage() {
     };
   }, [connectionStatus, sessionState]);
 
-  // Proctoring event tracking & Anti-Cheat enforcement during active session
+  // Proctoring event tracking & transparent monitoring during active session
   useEffect(() => {
     if (!readyToEnter || sessionState === "completed" || !interviewId) return;
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
+        setMonitoringCounts((c) => ({ ...c, tabVisibilityChanges: c.tabVisibilityChanges + 1 }));
         setShowSecurityModal(true);
         InterviewService.logEvent(interviewId, {
-          event_type: "tab_switch",
+          event_type: "PAGE_VISIBILITY_CHANGED",
           severity: "medium",
-          description: "Candidate switched tab or minimized window",
+          confidence_score: 0.99,
+          description: "Interview tab became hidden or minimized",
           occurred_at: new Date().toISOString()
-        }).catch((e) => console.warn("Could not log proctoring event", e));
+        }).then((saved) => setLoggedEvents((ev) => [...ev, saved])).catch(() => {});
       }
     };
 
     const handleWindowBlur = () => {
-      setShowSecurityModal(true);
+      if (document.hidden) return; // Distinguish tab visibility from window blur
+      setMonitoringCounts((c) => ({ ...c, windowFocusChanges: c.windowFocusChanges + 1 }));
       InterviewService.logEvent(interviewId, {
-        event_type: "focus_lost",
+        event_type: "WINDOW_FOCUS_CHANGED",
         severity: "low",
-        description: "Browser window lost focus",
+        confidence_score: 0.95,
+        description: "Browser window lost foreground focus",
         occurred_at: new Date().toISOString()
-      }).catch((e) => console.warn("Could not log proctoring event", e));
+      }).then((saved) => setLoggedEvents((ev) => [...ev, saved])).catch(() => {});
     };
 
     const handleFullscreenChange = () => {
       if (!document.fullscreenElement && readyToEnter) {
+        setMonitoringCounts((c) => ({ ...c, fullscreenExits: c.fullscreenExits + 1 }));
         setShowSecurityModal(true);
         InterviewService.logEvent(interviewId, {
-          event_type: "fullscreen_exit",
+          event_type: "FULLSCREEN_EXITED",
           severity: "high",
-          description: "Candidate exited full-screen mode",
+          confidence_score: 1.0,
+          description: "Candidate exited full-screen interview view",
           occurred_at: new Date().toISOString()
-        }).catch((e) => console.warn("Could not log proctoring event", e));
+        }).then((saved) => setLoggedEvents((ev) => [...ev, saved])).catch(() => {});
       }
     };
 
@@ -200,6 +240,177 @@ export default function CandidateInterviewRoomPage() {
     };
   }, [readyToEnter, sessionState, interviewId]);
 
+  // Vision & Audio Proctoring States
+  const [proctoringNotice, setProctoringNotice] = useState<string | null>(null);
+  const [proctoringStatus, setProctoringStatus] = useState<"normal" | "warning" | "alert">("normal");
+  const proctoringCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastLoggedTimesRef = useRef<Record<string, number>>({});
+  const offScreenStreakRef = useRef(0);
+  const absenceStreakRef = useRef(0);
+  const silenceStartRef = useRef<number | null>(null);
+  const faceDetectorRef = useRef<any>(null);
+
+  const logProctoringEventSafe = useCallback((eventType: string, severity: string, description: string, confidence = 0.8) => {
+    if (!interviewId) return;
+    const now = Date.now();
+    const last = lastLoggedTimesRef.current[eventType] || 0;
+    if (now - last < 12000) return;
+    lastLoggedTimesRef.current[eventType] = now;
+
+    setProctoringNotice(description);
+    setProctoringStatus(severity === "high" ? "alert" : severity === "medium" ? "warning" : "normal");
+    setTimeout(() => setProctoringNotice(null), 4000);
+
+    InterviewService.logEvent(interviewId, {
+      event_type: eventType,
+      severity,
+      confidence_score: confidence,
+      description,
+      occurred_at: new Date().toISOString()
+    }).then((saved) => setLoggedEvents((ev) => [...ev, saved])).catch(() => {});
+  }, [interviewId]);
+
+  // Real-Time Computer Vision (Native FaceDetector + Adaptive Fallback) & Audio Proctoring Analysis Loop
+  useEffect(() => {
+    if (!readyToEnter || sessionState === "completed" || !interviewId) return;
+
+    if (typeof window !== "undefined" && "FaceDetector" in window && !faceDetectorRef.current) {
+      try {
+        const NativeFaceDetector = (window as any).FaceDetector;
+        faceDetectorRef.current = new NativeFaceDetector({ fastMode: true, maxDetectedFaces: 4 });
+      } catch {}
+    }
+
+    const intervalId = setInterval(async () => {
+      const videoEl = videoRef.current;
+      if (!videoEl || videoEl.readyState < 2 || !cameraStream) return;
+
+      const videoTrack = cameraStream.getVideoTracks()[0];
+      if (!videoTrack || !videoTrack.enabled || videoTrack.readyState === "ended") {
+        setPermissionWarning("Camera stream stopped or disabled. Please re-enable your camera.");
+        logProctoringEventSafe("CAMERA_INTERRUPTED", "high", "Webcam feed interrupted or disabled", 0.98);
+        return;
+      }
+
+      // Check microphone track vitality
+      if (!micAuthorized) {
+        logProctoringEventSafe("MICROPHONE_INTERRUPTED", "high", "Microphone connection interrupted", 0.95);
+      }
+
+      // 1. Native Browser FaceDetector API if supported
+      let detectedViaNative = false;
+      if (faceDetectorRef.current) {
+        try {
+          const faces = await faceDetectorRef.current.detect(videoEl);
+          detectedViaNative = true;
+          if (faces.length === 0) {
+            absenceStreakRef.current++;
+            if (absenceStreakRef.current >= 2) {
+              logProctoringEventSafe("FACE_NOT_DETECTED", "medium", "No face detected in frame for consecutive intervals", 0.88);
+            }
+          } else {
+            absenceStreakRef.current = 0;
+            if (faces.length > 1) {
+              logProctoringEventSafe("MULTIPLE_FACES_DETECTED", "high", `${faces.length} faces detected in camera frame`, 0.92);
+            }
+            const box = faces[0].boundingBox;
+            const centerRatio = (box.x + box.width / 2) / (videoEl.videoWidth || 640);
+            if (centerRatio < 0.22 || centerRatio > 0.78) {
+              offScreenStreakRef.current++;
+              if (offScreenStreakRef.current >= 3) {
+                logProctoringEventSafe("POSSIBLE_OFF_SCREEN_ATTENTION", "low", "Head orientation shifted off-center for sustained period", 0.74);
+              }
+            } else {
+              offScreenStreakRef.current = 0;
+            }
+          }
+        } catch {
+          detectedViaNative = false;
+        }
+      }
+
+      // 2. Fallback off-screen canvas pixel & luminance analysis
+      if (!detectedViaNative) {
+        let canvas = proctoringCanvasRef.current;
+        if (!canvas) {
+          canvas = document.createElement("canvas");
+          canvas.width = 160;
+          canvas.height = 120;
+          proctoringCanvasRef.current = canvas;
+        }
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          try {
+            ctx.drawImage(videoEl, 0, 0, 160, 120);
+            const data = ctx.getImageData(0, 0, 160, 120).data;
+
+            let totalLum = 0;
+            let skinPixels = 0;
+            let skinXSum = 0;
+            let leftHalfSkin = 0;
+            let rightHalfSkin = 0;
+
+            for (let i = 0; i < data.length; i += 4) {
+              const r = data[i], g = data[i + 1], b = data[i + 2];
+              totalLum += 0.299 * r + 0.587 * g + 0.114 * b;
+              // Adaptive YCbCr chrominance skin region check (inclusive across lighting & skin tones)
+              const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+              const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+              if (cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173) {
+                skinPixels++;
+                const x = (i / 4) % 160;
+                skinXSum += x;
+                if (x < 68) leftHalfSkin++;
+                else if (x > 92) rightHalfSkin++;
+              }
+            }
+
+            const totalPixels = 160 * 120;
+            const avgLum = totalLum / totalPixels;
+            const skinRatio = skinPixels / totalPixels;
+
+            if (avgLum < 12) {
+              logProctoringEventSafe("CAMERA_INTERRUPTED", "medium", "Camera lens appears covered or frame is dark", 0.85);
+            } else if (skinRatio < 0.03) {
+              absenceStreakRef.current++;
+              if (absenceStreakRef.current >= 2) {
+                logProctoringEventSafe("CANDIDATE_LEFT_FRAME", "medium", "Candidate left camera frame", 0.78);
+              }
+            } else {
+              absenceStreakRef.current = 0;
+              const normX = (skinXSum / (skinPixels || 1)) / 160;
+              if (normX < 0.22 || normX > 0.78) {
+                offScreenStreakRef.current++;
+                if (offScreenStreakRef.current >= 3) {
+                  logProctoringEventSafe("POSSIBLE_OFF_SCREEN_ATTENTION", "low", "Candidate attention directed away from main screen", 0.68);
+                }
+              } else {
+                offScreenStreakRef.current = 0;
+              }
+              if (leftHalfSkin / totalPixels > 0.09 && rightHalfSkin / totalPixels > 0.09) {
+                logProctoringEventSafe("MULTIPLE_FACES_DETECTED", "high", "Multiple potential presences detected in frame", 0.72);
+              }
+            }
+          } catch {}
+        }
+      }
+
+      // 3. Audio Monitoring Check
+      if (sessionState === "listening" && micLevel === 0) {
+        if (!silenceStartRef.current) {
+          silenceStartRef.current = Date.now();
+        } else if (Date.now() - silenceStartRef.current > 35000) {
+          logProctoringEventSafe("EXTENDED_SILENCE", "low", "Extended microphone silence during answer window", 0.82);
+          silenceStartRef.current = null;
+        }
+      } else {
+        silenceStartRef.current = null;
+      }
+    }, 2500);
+
+    return () => clearInterval(intervalId);
+  }, [readyToEnter, sessionState, interviewId, cameraStream, micLevel, micAuthorized, logProctoringEventSafe]);
+
   // Auto scroll transcript window
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -227,8 +438,12 @@ export default function CandidateInterviewRoomPage() {
         setInterview(data);
         if (data.interview_status === "COMPLETED") {
           setSessionState("completed");
-          setOverallScore(data.overall_score || null);
+          setOverallScore(typeof data.overall_score === "number" ? data.overall_score : null);
           setEvaluationSummary(data.interviewer_feedback || "Interview completed.");
+          try {
+            const evs = await InterviewService.getInterviewEvents(interviewId);
+            if (Array.isArray(evs)) setLoggedEvents(evs);
+          } catch {}
         }
       } catch (err: any) {
         console.error("Failed to load interview details", err);
@@ -437,8 +652,11 @@ export default function CandidateInterviewRoomPage() {
           }
         } else if (message.event === "interview_completed") {
           setSessionState("completed");
-          setOverallScore(message.overall_score || 85);
+          setOverallScore(typeof message.overall_score === "number" ? message.overall_score : null);
           setEvaluationSummary(message.evaluation_summary || message.message);
+          InterviewService.getInterviewEvents(interviewId)
+            .then((evs) => { if (Array.isArray(evs)) setLoggedEvents(evs); })
+            .catch(() => {});
           stopMediaTracks();
           if (document.fullscreenElement) {
             document.exitFullscreen().catch(() => {});
@@ -469,7 +687,14 @@ export default function CandidateInterviewRoomPage() {
       } else if (event.code === 1011) {
         setError((prev) => prev || "The interview server encountered an error initialising your session. Please click Reconnect or contact support.");
       } else if (!event.wasClean && sessionState !== "completed" && sessionState !== "idle") {
-        setError((prev) => prev || "Connection lost unexpectedly. Please check your network and click Reconnect.");
+        setError((prev) => prev || "Connection lost unexpectedly. Attempting automatic recovery...");
+        if (reconnectCount < 3) {
+          const delayMs = Math.min(8000, 1500 * Math.pow(2, reconnectCount));
+          setTimeout(() => {
+            setReconnectCount((c) => c + 1);
+            connectWebSocket();
+          }, delayMs);
+        }
       }
     };
   }, [interviewId]);
@@ -686,6 +911,47 @@ export default function CandidateInterviewRoomPage() {
     }
   }, [cameraStream, readyToEnter]);
 
+  const requestScreenShare = async () => {
+    try {
+      if (!navigator?.mediaDevices?.getDisplayMedia) {
+        setError("Screen sharing is not supported by this browser.");
+        return;
+      }
+      const dispStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      const dispTrack = dispStream.getVideoTracks()[0];
+      if (dispTrack) {
+        dispTrack.onended = () => {
+          setScreenShareActive(false);
+          setScreenStream(null);
+          if (readyToEnter && sessionState !== "completed") {
+            setMonitoringCounts((c) => ({ ...c, screenShareStops: c.screenShareStops + 1 }));
+            setPermissionWarning("Screen sharing was stopped. Click Restore Screen Share or continue if optional.");
+            logProctoringEventSafe("SCREEN_SHARE_STOPPED", "high", "Candidate stopped screen sharing during active interview", 1.0);
+          }
+        };
+      }
+      setScreenStream(dispStream);
+      setScreenShareActive(true);
+    } catch {
+      setScreenShareActive(false);
+    }
+  };
+
+  const handleAppealEvent = async (eventId: string) => {
+    const explanation = (appealNotes[eventId] || "").trim();
+    if (!explanation) return;
+    try {
+      setSubmittingAppealId(eventId);
+      const updated: any = await InterviewService.appealEvent(interviewId, eventId, explanation);
+      setLoggedEvents((prev) => prev.map((ev) => (ev.id === eventId ? updated : ev)));
+      setAppealNotes((prev) => ({ ...prev, [eventId]: "" }));
+    } catch (err: any) {
+      setError(err?.message || "Failed to submit appeal.");
+    } finally {
+      setSubmittingAppealId(null);
+    }
+  };
+
   // Candidate enters the live interview room
   const handleEnterRoomAndStart = async () => {
     setReadyToEnter(true);
@@ -862,16 +1128,56 @@ export default function CandidateInterviewRoomPage() {
 
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3.5 text-xs text-slate-300">
                 <h4 className="font-bold text-white flex items-center gap-2">
-                  <ShieldCheck size={16} className="text-violet-400" /> Instructions for Candidate:
+                  <ShieldCheck size={16} className="text-violet-400" /> Proctoring & Integrity Agreement:
                 </h4>
-                <ul className="space-y-2.5 text-slate-400 list-disc pl-4 leading-relaxed">
-                  <li>The AI interviewer will ask questions customized to your resume and experience.</li>
-                  <li>Listen carefully while the AI speaks, then speak your answer aloud.</li>
-                  <li>Keep your browser active during the session for automatic evaluation and live transcription.</li>
-                </ul>
+                <p className="text-slate-400 leading-relaxed text-[11px]">
+                  To ensure a fair evaluation, this session monitors presence in the camera frame, window focus, and microphone connection.
+                  No biometric identifiers are sold or used for discriminatory decision-making. You may review the logged monitoring signals at any time.
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-[11px]">
+                  <span className={`px-2.5 py-1 rounded-full border font-bold ${isOnline ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : "bg-rose-500/10 text-rose-400 border-rose-500/30"}`}>
+                    Network: {isOnline ? "Online" : "Offline"}
+                  </span>
+                  <span className={`px-2.5 py-1 rounded-full border font-bold ${browserSupported ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : "bg-amber-500/10 text-amber-400 border-amber-500/30"}`}>
+                    Browser: {browserSupported ? "Compatible" : "Limited"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={requestScreenShare}
+                    className={`px-2.5 py-1 rounded-full border font-bold cursor-pointer transition-colors ${screenShareActive ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : "bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700"}`}
+                  >
+                    {screenShareActive ? "Screen Share Active" : "Enable Screen Share (Optional)"}
+                  </button>
+                </div>
+
+                <label className="flex items-start gap-2.5 pt-1 text-xs text-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={gdprConsented}
+                    onChange={(e) => setGdprConsented(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-700 bg-slate-800 text-violet-600 focus:ring-violet-500 cursor-pointer"
+                  />
+                  <span className="leading-tight">
+                    I consent to privacy-conscious AI video and audio proctoring for this interview session.
+                  </span>
+                </label>
               </div>
 
-              {error && (
+              {permissionWarning && (
+              <div className="bg-amber-500/10 border border-amber-500/40 text-amber-300 p-4 rounded-2xl text-xs flex flex-wrap items-center justify-between gap-3">
+                <span className="font-semibold">{permissionWarning}</span>
+                <div className="flex items-center gap-2">
+                  <button onClick={runPreflightTest} className="px-3 py-1 bg-amber-500 text-slate-950 font-bold rounded-lg cursor-pointer">
+                    Restore Devices
+                  </button>
+                  <button onClick={() => setPermissionWarning(null)} className="px-2 py-1 text-slate-300 hover:text-white cursor-pointer">
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {error && (
                 <div className="bg-rose-500/10 border border-rose-500/30 text-rose-400 p-4 rounded-2xl text-xs font-medium flex items-start gap-2.5">
                   <AlertCircle size={16} className="shrink-0 mt-0.5" />
                   <span>{error}</span>
@@ -881,7 +1187,7 @@ export default function CandidateInterviewRoomPage() {
               <div className="space-y-3 pt-2">
                 <Button
                   onClick={handleEnterRoomAndStart}
-                  disabled={!micAuthorized || preflightTesting}
+                  disabled={!micAuthorized || !gdprConsented || preflightTesting}
                   className="w-full bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white font-bold py-3.5 rounded-2xl text-sm shadow-xl shadow-violet-600/20 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Video size={18} /> Enter AI Interview Room
@@ -937,10 +1243,22 @@ export default function CandidateInterviewRoomPage() {
                   {connectionStatus}
                 </span>
                 {connectionStatus === "connected" && (
-                  <span className="flex items-center gap-1 text-[11px] font-mono font-bold text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded-md border border-slate-700">
-                    <Clock size={12} className="text-violet-400" />
-                    {Math.floor(elapsedSeconds / 60)}:{(elapsedSeconds % 60).toString().padStart(2, "0")}
-                  </span>
+                  <>
+                    <span className="flex items-center gap-1 text-[11px] font-mono font-bold text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded-md border border-slate-700">
+                      <Clock size={12} className="text-violet-400" />
+                      {Math.floor(elapsedSeconds / 60)}:{(elapsedSeconds % 60).toString().padStart(2, "0")}
+                    </span>
+                    <span className="hidden sm:flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
+                      <ShieldCheck size={11} className={proctoringStatus === "normal" ? "text-emerald-400" : "text-amber-400 animate-pulse"} />
+                      <span>Proctoring: {proctoringStatus === "normal" ? "Active" : "Alert Logged"}</span>
+                    </span>
+                    <span className={`hidden lg:flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${screenShareActive ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : "bg-slate-800 text-slate-400 border-slate-700"}`}>
+                      Screen: {screenShareActive ? "Shared" : "Off"}
+                    </span>
+                    <span className="hidden xl:inline text-[10px] font-mono text-slate-400">
+                      Tab:{monitoringCounts.tabVisibilityChanges} Focus:{monitoringCounts.windowFocusChanges} FS:{monitoringCounts.fullscreenExits}
+                    </span>
+                  </>
                 )}
               </div>
               <h1 className="text-lg font-bold text-white flex items-center gap-2 mt-0.5">
@@ -971,12 +1289,34 @@ export default function CandidateInterviewRoomPage() {
           </div>
         </header>
 
+        {/* Floating Live Proctoring Event Notification */}
+        {proctoringNotice && (
+          <div className="fixed top-20 right-6 z-40 bg-slate-900/95 border border-amber-500/50 text-amber-300 px-4 py-2.5 rounded-2xl shadow-2xl text-xs font-bold flex items-center gap-2.5 backdrop-blur-md animate-in slide-in-from-top-2">
+            <AlertCircle size={16} className="text-amber-400 shrink-0 animate-pulse" />
+            <span>Monitoring Signal: {proctoringNotice}</span>
+          </div>
+        )}
+
         {/* Main Content Area */}
         <main className="flex-1 max-w-7xl w-full mx-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
           
           {/* Left Panel: Real-Time Audio Visualizer, Dual Video & Question Prompter (7 cols) */}
           <div className="lg:col-span-7 flex flex-col space-y-6">
             
+            {permissionWarning && (
+              <div className="bg-amber-500/10 border border-amber-500/40 text-amber-300 p-4 rounded-2xl text-xs flex flex-wrap items-center justify-between gap-3">
+                <span className="font-semibold">{permissionWarning}</span>
+                <div className="flex items-center gap-2">
+                  <button onClick={runPreflightTest} className="px-3 py-1 bg-amber-500 text-slate-950 font-bold rounded-lg cursor-pointer">
+                    Restore Devices
+                  </button>
+                  <button onClick={() => setPermissionWarning(null)} className="px-2 py-1 text-slate-300 hover:text-white cursor-pointer">
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
+
             {error && (
               <div className="bg-rose-500/10 border border-rose-500/30 text-rose-400 p-4 rounded-2xl text-sm flex items-center gap-3">
                 <AlertCircle size={20} className="shrink-0" />
@@ -1007,9 +1347,57 @@ export default function CandidateInterviewRoomPage() {
                 {evaluationSummary && (
                   <div className="bg-slate-800/50 rounded-2xl p-5 text-left border border-slate-800 text-sm text-slate-300 space-y-2">
                     <h4 className="font-bold text-white flex items-center gap-2">
-                      <Sparkles size={16} className="text-violet-400" /> AI Evaluation Feedback
+                      <Sparkles size={16} className="text-violet-400" /> Candidate Submission & Advisory Summary
                     </h4>
                     <p className="text-slate-300 leading-relaxed text-xs">{evaluationSummary}</p>
+                    <p className="text-[11px] text-slate-400 pt-1">
+                      Note: Detailed rubric sub-scores and hiring decisions are reviewed by the authorized hiring team.
+                    </p>
+                  </div>
+                )}
+
+                {loggedEvents.length > 0 && (
+                  <div className="bg-slate-800/40 rounded-2xl p-5 text-left border border-slate-800 space-y-3">
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Recorded Monitoring Signals ({loggedEvents.length}) — Provide Context / Appeal
+                    </h4>
+                    <div className="space-y-2.5 max-h-56 overflow-y-auto">
+                      {loggedEvents.map((ev) => (
+                        <div key={ev.id} className="p-3 bg-slate-900/80 rounded-xl border border-slate-700 text-xs space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-amber-300">{ev.event_type}</span>
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">{ev.processing_status || "RECORDED"}</span>
+                          </div>
+                          {ev.candidate_explanation ? (
+                            <div className="space-y-1">
+                              <p className="text-emerald-300">Submitted explanation: {ev.candidate_explanation}</p>
+                              {ev.review_notes && (
+                                <p className="text-slate-300">Reviewer outcome note: {ev.review_notes}</p>
+                              )}
+                            </div>
+                          ) : ev.processing_status === "DISMISSED" ? (
+                            <p className="text-slate-400">Dismissed by reviewer.{ev.review_notes ? ` (${ev.review_notes})` : ""}</p>
+                          ) : (
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                placeholder="Add explanation (e.g. accidental notification popup)..."
+                                value={appealNotes[ev.id] || ""}
+                                onChange={(e) => setAppealNotes((p) => ({ ...p, [ev.id]: e.target.value }))}
+                                className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 text-xs outline-none"
+                              />
+                              <button
+                                onClick={() => handleAppealEvent(ev.id)}
+                                disabled={submittingAppealId === ev.id}
+                                className="px-3 py-1.5 bg-violet-600 hover:bg-violet-500 text-white font-bold rounded-lg text-[11px] cursor-pointer"
+                              >
+                                Appeal
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
 

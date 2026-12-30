@@ -73,7 +73,7 @@ export default function CandidateComparisonPage() {
   }
 
   return (
-    <RoleGuard allowedRoles={["recruiter", "admin"]}>
+    <RoleGuard allowedRoles={["recruiter", "hr_manager", "hiring_manager", "admin"]}>
       <div className="min-h-screen bg-slate-50 py-8 px-6">
         <div className="max-w-7xl mx-auto space-y-6">
 

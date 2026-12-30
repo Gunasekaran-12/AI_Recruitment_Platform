@@ -21,6 +21,29 @@ class NotificationService:
         notification_type: str = "GENERAL",
         link: str | None = None,
     ) -> NotificationResponse:
+        # Duplicate notification prevention: skip identical unread alert within 5 minutes
+        from datetime import datetime, timedelta, timezone
+        from sqlalchemy import select
+        from app.models.notification import Notification
+
+        cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=5)
+        dup_stmt = (
+            select(Notification)
+            .where(
+                Notification.user_id == user_id,
+                Notification.type == notification_type,
+                Notification.title == title,
+                Notification.message == message,
+                Notification.is_read.is_(False),
+                Notification.created_at >= cutoff,
+            )
+            .limit(1)
+        )
+        dup_res = await db.execute(dup_stmt)
+        existing = dup_res.scalars().first()
+        if existing:
+            return NotificationResponse.model_validate(existing)
+
         data = {
             "user_id": user_id,
             "title": title,

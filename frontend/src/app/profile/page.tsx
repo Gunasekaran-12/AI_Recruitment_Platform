@@ -192,7 +192,7 @@ export default function ProfilePage() {
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
 
           {/* ── HERO BANNER SECTION ── */}
-          <div className="relative bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl overflow-hidden shadow-xl border border-slate-800">
+          <div data-tour="profile-section" className="relative bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl overflow-hidden shadow-xl border border-slate-800">
             {/* Background Decorative Lighting */}
             <div className="absolute inset-0 opacity-20 pointer-events-none">
               <div className="absolute top-0 right-1/4 w-96 h-96 bg-violet-600 rounded-full blur-3xl" />
@@ -466,7 +466,7 @@ export default function ProfilePage() {
                   </div>
                 ) : (
                   <p className="text-sm text-slate-600 leading-relaxed font-medium whitespace-pre-line">
-                    {profile?.bio || <span className="text-slate-400 italic">No summary written yet. Write a bio or click "Sync with Resume AI" to auto-populate from your resume.</span>}
+                    {profile?.bio || <span className="text-slate-400 italic">No summary written yet. Write a bio or click &ldquo;Sync with Resume AI&rdquo; to auto-populate from your resume.</span>}
                   </p>
                 )}
               </ProfileCard>

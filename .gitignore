@@ -1,7 +1,15 @@
 
 .env
+.env.*
 backend/.env
 frontend/.env
+frontend/.env.*
+!backend/.env.example
 node_modules/
 __pycache__/
 *.pyc
+.pytest_cache/
+backend/uploads/*.pdf
+backend/uploads/*.docx
+backend/logs/
+frontend/.next/

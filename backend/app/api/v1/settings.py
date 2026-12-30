@@ -144,13 +144,19 @@ async def get_active_sessions(
     "/active-sessions/{session_id}",
     status_code=status.HTTP_200_OK,
     summary="Revoke Active Session",
-    description="Revokes an active session."
+    description="Revokes a real active refresh session for the current user."
 )
 async def revoke_active_session(
     session_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ) -> dict[str, str]:
+    revoked = await settings_service.revoke_session(db, str(current_user.id), session_id=session_id)
+    if revoked == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Active session not found or already revoked."
+        )
     return {"status": "success", "message": f"Session {session_id} revoked successfully."}
 
 
@@ -159,8 +165,30 @@ async def revoke_active_session(
 # ==========================================================
 
 @router.websocket("/ws")
-async def settings_websocket(websocket: WebSocket, user_id: str | None = None):
-    target_id = user_id or "anonymous"
+async def settings_websocket(
+    websocket: WebSocket,
+    user_id: str | None = None,
+    token: str | None = None,
+):
+    from app.core.security import decode_token
+
+    if not token:
+        await websocket.close(code=4001)
+        return
+    payload = decode_token(token)
+    if not payload or payload.get("type") != "access":
+        await websocket.close(code=4001)
+        return
+    token_user_id = str(payload.get("sub") or "")
+    if user_id and str(user_id) != token_user_id and str(payload.get("role", "")).lower() != "admin":
+        await websocket.close(code=4003)
+        return
+
+    target_id = token_user_id or user_id
+    if not target_id:
+        await websocket.close(code=4001)
+        return
+
     await manager.connect(target_id, websocket)
 
     try:

@@ -135,7 +135,7 @@ export default function RecruiterDashboard() {
 
   const { user } = useAuth();
   const router = useRouter();
-  
+
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const [loading, setLoading] = useState(true);
@@ -229,9 +229,15 @@ export default function RecruiterDashboard() {
 
   const loadCompanies = async () => {
     try {
+      const myCompany: any = await api.get("/companies/me").catch(() => null);
+      if (myCompany && myCompany.id) {
+        setCompanies([myCompany]);
+        setFormValues(prev => ({ ...prev, company_id: myCompany.id }));
+        return;
+      }
       const response: any = await api.get("/companies?size=100");
       const data = response.data || response;
-      const list = data.items || [];
+      const list = (data.items || []).filter((c: any) => !user?.id || c.created_by === user.id || user.role?.toLowerCase() === "admin");
       setCompanies(list);
       if (list.length > 0) {
         setFormValues(prev => ({ ...prev, company_id: list[0].id }));
@@ -246,12 +252,12 @@ export default function RecruiterDashboard() {
     const errors: Record<string, string> = {};
     if (!formValues.title.trim()) errors.title = "Job title is required";
     else if (formValues.title.length < 3) errors.title = "Job title must be at least 3 characters";
-    
+
     if (!formValues.company_id) errors.company_id = "Company selection is required";
-    
+
     if (!formValues.description.trim()) errors.description = "Job description is required";
     else if (formValues.description.length < 10) errors.description = "Job description must be at least 10 characters";
-    
+
     if (!formValues.location.trim()) errors.location = "Location is required";
     else if (formValues.location.length < 2) errors.location = "Location must be at least 2 characters";
 
@@ -259,7 +265,7 @@ export default function RecruiterDashboard() {
       const sMin = Number(formValues.salary_min);
       if (isNaN(sMin) || sMin < 0) errors.salary_min = "Minimum salary must be a positive number";
     }
-    
+
     if (formValues.salary_max !== "") {
       const sMax = Number(formValues.salary_max);
       if (isNaN(sMax) || sMax < 0) {
@@ -281,7 +287,7 @@ export default function RecruiterDashboard() {
   const handleSubmitJob = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateForm()) return;
-    
+
     setSubmittingJob(true);
     try {
       const payload: any = {
@@ -319,7 +325,7 @@ export default function RecruiterDashboard() {
       await JobService.createJob(payload);
       addToast("Job posted successfully!");
       setShowPostJobModal(false);
-      
+
       setFormValues({
         title: "",
         company_id: companies[0]?.id || "",
@@ -339,7 +345,7 @@ export default function RecruiterDashboard() {
         is_featured: false,
       });
       setFormErrors({});
-      
+
       await loadDashboard();
     } catch (error: any) {
       console.error("Failed to post job", error);
@@ -354,21 +360,21 @@ export default function RecruiterDashboard() {
   const handleDownloadReport = async (format: "pdf" | "excel") => {
     try {
       addToast(`Generating and downloading ${format.toUpperCase()} report...`, "info");
-      
+
       const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1";
       const token = localStorage.getItem("token");
-      
+
       const response = await fetch(`${API_URL}/analytics/recruiter/export?format=${format}`, {
         method: "GET",
         headers: {
           ...(token && { Authorization: `Bearer ${token}` }),
         }
       });
-      
+
       if (!response.ok) {
         throw new Error(`Failed to export report: ${response.statusText}`);
       }
-      
+
       const blob = await response.blob();
       const contentDisposition = response.headers.get("Content-Disposition");
       let filename = `Recruiter_Report_${new Date().toISOString().split("T")[0]}.${format === "excel" ? "xlsx" : "pdf"}`;
@@ -378,7 +384,7 @@ export default function RecruiterDashboard() {
           filename = match[1];
         }
       }
-      
+
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -387,7 +393,7 @@ export default function RecruiterDashboard() {
       link.click();
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
-      
+
       addToast("Report downloaded successfully!");
     } catch (error: any) {
       console.error("Report download failed", error);
@@ -412,7 +418,7 @@ export default function RecruiterDashboard() {
       setJobs(dashboardData.jobs || []);
       const appItems = appsRes?.items || appsRes?.data?.items || dashboardData.recentApplications || [];
       setRecentApps(appItems);
-      
+
       const rawInterviews = interviewsRes?.items || interviewsRes || [];
       const formattedInterviews = Array.isArray(rawInterviews) ? rawInterviews.map((inv: any) => ({
         id: inv.id,
@@ -423,7 +429,7 @@ export default function RecruiterDashboard() {
         status: inv.interview_status || "SCHEDULED",
         score: inv.overall_score || 0
       })) : [];
-      
+
       setInterviews(formattedInterviews);
       setTopCandidates(dashboardData.recentCandidates || []);
       setPipeline(dashboardData.pipeline || []);
@@ -619,7 +625,7 @@ text-slate-500
 mt-1
 ">
 
-                Here's your pipeline overview.
+                Here&apos;s your pipeline overview.
 
               </p>
 
@@ -643,6 +649,7 @@ mt-1
 
 
               <Button
+                data-tour="recruiter-jobs"
                 leftIcon={<Plus size={15} />}
                 onClick={() => setShowPostJobModal(true)}
               >
@@ -882,7 +889,7 @@ gap-6
 
             <div className="xl:col-span-2 space-y-6">
 
-            <div className="
+              <div className="
 bg-white
 rounded-2xl
 border
@@ -892,7 +899,7 @@ overflow-hidden
 ">
 
 
-              <div className="
+                <div className="
 flex
 justify-between
 items-center
@@ -900,35 +907,35 @@ p-5
 border-b
 ">
 
-                <div>
+                  <div>
 
-                  <h3 className="
+                    <h3 className="
 font-bold
 text-slate-800
 ">
 
-                    Active Job Postings
+                      Active Job Postings
 
-                  </h3>
+                    </h3>
 
 
-                  <p className="
+                    <p className="
 text-xs
 text-slate-400
 ">
 
-                    Manage and track open roles
+                      Manage and track open roles
 
-                  </p>
-
-
-                </div>
+                    </p>
 
 
+                  </div>
 
-                <button
-                  onClick={() => router.push("/jobs")}
-                  className="
+
+
+                  <button
+                    onClick={() => router.push("/jobs")}
+                    className="
 text-xs
 font-bold
 text-violet-600
@@ -937,53 +944,53 @@ items-center
 gap-1
 ">
 
-                  View All
+                    View All
 
-                  <ChevronRight size={14} />
+                    <ChevronRight size={14} />
 
-                </button>
-
-
-
-              </div>
+                  </button>
 
 
 
+                </div>
 
 
-              <div className="
+
+
+
+                <div className="
 overflow-x-auto
 ">
 
 
-                <table className="
+                  <table className="
 w-full
 text-sm
 ">
 
 
-                  <thead
-                    className="
+                    <thead
+                      className="
 bg-slate-50
 "
-                  >
+                    >
 
-                    <tr>
+                      <tr>
 
 
-                      {
-                        [
-                          "Job Title",
-                          "Status",
-                          "Applicants",
-                          "Department",
-                          "Actions"
+                        {
+                          [
+                            "Job Title",
+                            "Status",
+                            "Applicants",
+                            "Department",
+                            "Actions"
 
-                        ].map(head => (
+                          ].map(head => (
 
-                          <th
-                            key={head}
-                            className="
+                            <th
+                              key={head}
+                              className="
 px-5
 py-3
 text-left
@@ -992,105 +999,105 @@ font-bold
 text-slate-400
 uppercase
 "
-                          >
+                            >
 
-                            {head}
+                              {head}
 
-                          </th>
-
-
-                        ))
-
-                      }
+                            </th>
 
 
-                    </tr>
+                          ))
+
+                        }
 
 
-                  </thead>
+                      </tr>
+
+
+                    </thead>
 
 
 
-                  <tbody
-                    className="
+                    <tbody
+                      className="
 divide-y
 "
-                  >
+                    >
 
 
-                    {
-                      loading ? (
+                      {
+                        loading ? (
 
-                        <tr>
+                          <tr>
 
-                          <td
-                            colSpan={5}
-                            className="
+                            <td
+                              colSpan={5}
+                              className="
 text-center
 py-10
 text-slate-400
 ">
 
-                            Loading jobs...
+                              Loading jobs...
 
-                          </td>
+                            </td>
 
-                        </tr>
+                          </tr>
 
 
-                      )
-
-                        :
-
-                        filteredJobs.length === 0 ?
-
-                          (
-
-                            <tr>
-
-                              <td
-                                colSpan={5}
-                                className="
-text-center
-py-10
-text-slate-400
-">
-
-                                No jobs found
-
-                              </td>
-
-                            </tr>
-
-                          )
-
+                        )
 
                           :
 
-                          filteredJobs.map((job, index) => (
+                          filteredJobs.length === 0 ?
+
+                            (
+
+                              <tr>
+
+                                <td
+                                  colSpan={5}
+                                  className="
+text-center
+py-10
+text-slate-400
+">
+
+                                  No jobs found
+
+                                </td>
+
+                              </tr>
+
+                            )
 
 
-                            <tr
-                              key={job.id || index}
-                              className="
+                            :
+
+                            filteredJobs.map((job, index) => (
+
+
+                              <tr
+                                key={job.id || index}
+                                className="
 hover:bg-slate-50
 "
-                            >
+                              >
 
 
-                              <td className="
+                                <td className="
 px-5
 py-4
 ">
 
-                                <div className="
+                                  <div className="
 flex
 items-center
 gap-3
 ">
 
 
-                                  <div className="
+                                    <div className="
 w-8
 h-8
 rounded-lg
@@ -1101,50 +1108,50 @@ items-center
 justify-center
 ">
 
-                                    <Building size={14} />
+                                      <Building size={14} />
 
-                                  </div>
+                                    </div>
 
 
-                                  <div>
+                                    <div>
 
-                                    <p className="
+                                      <p className="
 font-bold
 text-slate-800
 ">
 
-                                      {job.title}
+                                        {job.title}
 
-                                    </p>
+                                      </p>
 
 
-                                    <p className="
+                                      <p className="
 text-xs
 text-slate-400
 ">
 
-                                      {job.company}
+                                        {job.company}
 
-                                    </p>
+                                      </p>
+
+
+                                    </div>
 
 
                                   </div>
 
 
-                                </div>
-
-
-                              </td>
+                                </td>
 
 
 
-                              <td className="
+                                <td className="
 px-5
 py-4
 ">
 
 
-                                <span className="
+                                  <span className="
 px-3
 py-1
 rounded-full
@@ -1154,247 +1161,246 @@ bg-emerald-50
 text-emerald-700
 ">
 
-                                  {job.status}
+                                    {job.status}
 
-                                </span>
-
-
-                              </td>
+                                  </span>
 
 
+                                </td>
 
-                              <td className="
+
+
+                                <td className="
 px-5
 py-4
 font-bold
 ">
 
-                                {job.applicants}
+                                  {job.applicants}
 
-                              </td>
+                                </td>
 
 
 
-                              <td className="
+                                <td className="
 px-5
 py-4
 text-slate-500
 ">
 
-                                {job.dept}
+                                  {job.dept}
 
-                              </td>
+                                </td>
 
 
 
-                              <td className="
+                                <td className="
 px-5
 py-4
 ">
 
-                                <button
-                                  onClick={() => addToast(`Viewing ${job.title}`, "info")}
-                                >
+                                  <button
+                                    onClick={() => addToast(`Viewing ${job.title}`, "info")}
+                                  >
 
-                                  <Eye size={15} />
+                                    <Eye size={15} />
 
-                                </button>
+                                  </button>
 
 
+                                </td>
+
+
+
+                              </tr>
+
+
+                            ))
+
+
+                      }
+
+
+                    </tbody>
+
+
+
+                  </table>
+
+                </div>
+
+              </div>
+
+              {/* CANDIDATE APPLICATIONS TABLE */}
+              <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+                <div className="flex justify-between items-center p-5 border-b">
+                  <div>
+                    <h3 className="font-bold text-slate-800 flex items-center gap-2">
+                      <UserCheck size={18} className="text-violet-600" />
+                      Candidate Job Applications
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Candidates who applied for your open positions. Review resume, skills, and schedule AI Interviews directly.
+                    </p>
+                  </div>
+                  <span className="text-xs font-bold bg-violet-50 text-violet-700 px-3 py-1 rounded-full">
+                    {recentApps.length} Applications
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-slate-50">
+                      <tr>
+                        {["Candidate", "Applied For", "Applied Date", "Resume & Skills", "Cover Letter", "Status", "Action"].map((head) => (
+                          <th key={head} className="px-5 py-3 text-left text-xs font-bold text-slate-400 uppercase">
+                            {head}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {loading ? (
+                        <tr>
+                          <td colSpan={7} className="text-center py-10 text-slate-400">
+                            Loading applications...
+                          </td>
+                        </tr>
+                      ) : recentApps.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="text-center py-10 text-slate-400">
+                            No job applications received yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        recentApps.map((appItem: any) => {
+                          const candName = appItem.candidate
+                            ? `${appItem.candidate.first_name || ""} ${appItem.candidate.last_name || ""}`.trim() || "Candidate"
+                            : "Candidate";
+                          const candEmail = appItem.candidate?.email || "No email";
+                          const jobTitle = appItem.job?.title || "Role";
+                          const jobDept = appItem.job?.department || "General";
+                          const skills = Array.isArray(appItem.job?.skills) ? appItem.job.skills : [];
+                          const appliedDateStr = appItem.applied_at
+                            ? new Date(appItem.applied_at).toLocaleDateString()
+                            : "Recently";
+                          const resumeUrl = appItem.resume?.file_url;
+                          const resumeName = appItem.resume?.original_file_name || "Resume.pdf";
+
+                          return (
+                            <tr key={appItem.id} className="hover:bg-slate-50/80 transition-colors">
+                              {/* Candidate Info */}
+                              <td className="px-5 py-4">
+                                <div className="flex items-center gap-3">
+                                  <div className="w-9 h-9 rounded-xl bg-violet-100 text-violet-700 font-bold text-xs flex items-center justify-center shrink-0 uppercase">
+                                    {candName.substring(0, 2)}
+                                  </div>
+                                  <div>
+                                    <p className="font-bold text-slate-900 text-sm">{candName}</p>
+                                    <p className="text-xs text-slate-400">{candEmail}</p>
+                                  </div>
+                                </div>
                               </td>
 
+                              {/* Applied Job */}
+                              <td className="px-5 py-4">
+                                <p className="font-bold text-slate-800 text-sm">{jobTitle}</p>
+                                <p className="text-xs text-slate-400">{jobDept}</p>
+                              </td>
 
-
-                            </tr>
-
-
-                          ))
-
-
-                    }
-
-
-                  </tbody>
-
-
-
-                </table>
-
-              </div>
-
-            </div>
-
-            {/* CANDIDATE APPLICATIONS TABLE */}
-            <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-              <div className="flex justify-between items-center p-5 border-b">
-                <div>
-                  <h3 className="font-bold text-slate-800 flex items-center gap-2">
-                    <UserCheck size={18} className="text-violet-600" />
-                    Candidate Job Applications
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Candidates who applied for your open positions. Review resume, skills, and schedule AI Interviews directly.
-                  </p>
-                </div>
-                <span className="text-xs font-bold bg-violet-50 text-violet-700 px-3 py-1 rounded-full">
-                  {recentApps.length} Applications
-                </span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-slate-50">
-                    <tr>
-                      {["Candidate", "Applied For", "Applied Date", "Resume & Skills", "Cover Letter", "Status", "Action"].map((head) => (
-                        <th key={head} className="px-5 py-3 text-left text-xs font-bold text-slate-400 uppercase">
-                          {head}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {loading ? (
-                      <tr>
-                        <td colSpan={7} className="text-center py-10 text-slate-400">
-                          Loading applications...
-                        </td>
-                      </tr>
-                    ) : recentApps.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="text-center py-10 text-slate-400">
-                          No job applications received yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      recentApps.map((appItem: any) => {
-                        const candName = appItem.candidate
-                          ? `${appItem.candidate.first_name || ""} ${appItem.candidate.last_name || ""}`.trim() || "Candidate"
-                          : "Candidate";
-                        const candEmail = appItem.candidate?.email || "No email";
-                        const jobTitle = appItem.job?.title || "Role";
-                        const jobDept = appItem.job?.department || "General";
-                        const skills = Array.isArray(appItem.job?.skills) ? appItem.job.skills : [];
-                        const appliedDateStr = appItem.applied_at
-                          ? new Date(appItem.applied_at).toLocaleDateString()
-                          : "Recently";
-                        const resumeUrl = appItem.resume?.file_url;
-                        const resumeName = appItem.resume?.original_file_name || "Resume.pdf";
-
-                        return (
-                          <tr key={appItem.id} className="hover:bg-slate-50/80 transition-colors">
-                            {/* Candidate Info */}
-                            <td className="px-5 py-4">
-                              <div className="flex items-center gap-3">
-                                <div className="w-9 h-9 rounded-xl bg-violet-100 text-violet-700 font-bold text-xs flex items-center justify-center shrink-0 uppercase">
-                                  {candName.substring(0, 2)}
+                              {/* Applied Date */}
+                              <td className="px-5 py-4 text-xs text-slate-500 font-medium">
+                                <div className="flex items-center gap-1.5">
+                                  <Calendar size={13} className="text-slate-400" />
+                                  <span>{appliedDateStr}</span>
                                 </div>
-                                <div>
-                                  <p className="font-bold text-slate-900 text-sm">{candName}</p>
-                                  <p className="text-xs text-slate-400">{candEmail}</p>
+                              </td>
+
+                              {/* Resume & Skills */}
+                              <td className="px-5 py-4">
+                                <div className="space-y-1.5">
+                                  {resumeUrl ? (
+                                    <a
+                                      href={resumeUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-xs font-bold text-violet-600 hover:text-violet-700 bg-violet-50 hover:bg-violet-100 px-2.5 py-1 rounded-lg transition-colors"
+                                    >
+                                      <FileText size={13} />
+                                      {resumeName.length > 18 ? `${resumeName.slice(0, 15)}...` : resumeName}
+                                    </a>
+                                  ) : (
+                                    <span className="text-xs text-slate-400 italic">No resume file</span>
+                                  )}
+                                  {skills.length > 0 && (
+                                    <div className="flex flex-wrap gap-1">
+                                      {skills.slice(0, 2).map((sk: string, i: number) => (
+                                        <span key={i} className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-medium">
+                                          {sk}
+                                        </span>
+                                      ))}
+                                      {skills.length > 2 && (
+                                        <span className="text-[10px] text-slate-400 font-medium">+{skills.length - 2}</span>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
-                              </div>
-                            </td>
+                              </td>
 
-                            {/* Applied Job */}
-                            <td className="px-5 py-4">
-                              <p className="font-bold text-slate-800 text-sm">{jobTitle}</p>
-                              <p className="text-xs text-slate-400">{jobDept}</p>
-                            </td>
-
-                            {/* Applied Date */}
-                            <td className="px-5 py-4 text-xs text-slate-500 font-medium">
-                              <div className="flex items-center gap-1.5">
-                                <Calendar size={13} className="text-slate-400" />
-                                <span>{appliedDateStr}</span>
-                              </div>
-                            </td>
-
-                            {/* Resume & Skills */}
-                            <td className="px-5 py-4">
-                              <div className="space-y-1.5">
-                                {resumeUrl ? (
-                                  <a
-                                    href={resumeUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 text-xs font-bold text-violet-600 hover:text-violet-700 bg-violet-50 hover:bg-violet-100 px-2.5 py-1 rounded-lg transition-colors"
+                              {/* Cover Letter */}
+                              <td className="px-5 py-4">
+                                {appItem.cover_letter ? (
+                                  <button
+                                    onClick={() => setViewingCoverLetterApp(appItem)}
+                                    className="text-xs font-bold text-slate-600 hover:text-violet-600 bg-slate-100 hover:bg-violet-50 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
                                   >
-                                    <FileText size={13} />
-                                    {resumeName.length > 18 ? `${resumeName.slice(0, 15)}...` : resumeName}
-                                  </a>
+                                    <Eye size={12} /> View Note
+                                  </button>
                                 ) : (
-                                  <span className="text-xs text-slate-400 italic">No resume file</span>
+                                  <span className="text-xs text-slate-400 italic">None</span>
                                 )}
-                                {skills.length > 0 && (
-                                  <div className="flex flex-wrap gap-1">
-                                    {skills.slice(0, 2).map((sk: string, i: number) => (
-                                      <span key={i} className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-medium">
-                                        {sk}
-                                      </span>
-                                    ))}
-                                    {skills.length > 2 && (
-                                      <span className="text-[10px] text-slate-400 font-medium">+{skills.length - 2}</span>
-                                    )}
-                                  </div>
+                              </td>
+
+                              {/* Status Badge */}
+                              <td className="px-5 py-4">
+                                <span className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${appItem.status === "HIRED" ? "bg-emerald-100 text-emerald-700 border border-emerald-200" :
+                                  appItem.status === "REJECTED" ? "bg-rose-100 text-rose-700 border border-rose-200" :
+                                    appItem.status === "INTERVIEWED" ? "bg-blue-100 text-blue-700 border border-blue-200" :
+                                      appItem.status === "INTERVIEW_SCHEDULED" ? "bg-violet-100 text-violet-700 border border-violet-200" :
+                                        appItem.status === "SHORTLISTED" ? "bg-cyan-100 text-cyan-700 border border-cyan-200" :
+                                          "bg-amber-50 text-amber-700 border border-amber-200"
+                                  }`}>
+                                  {appItem.status?.replace("_", " ") || "APPLIED"}
+                                </span>
+                              </td>
+
+                              {/* Action: Schedule AI Interview or View Report */}
+                              <td className="px-5 py-4">
+                                {appItem.status === "INTERVIEWED" || appItem.status === "HIRED" || appItem.status === "REJECTED" ? (
+                                  <button
+                                    onClick={() => router.push(`/recruiter/interviews`)}
+                                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                                  >
+                                    <Eye size={13} /> View AI Report
+                                  </button>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    onClick={() => handleOpenScheduleModal(appItem)}
+                                    className="bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold py-1.5 px-3 rounded-xl flex items-center gap-1.5 shadow-sm cursor-pointer"
+                                  >
+                                    <Video size={13} /> Schedule Interview
+                                  </Button>
                                 )}
-                              </div>
-                            </td>
-
-                            {/* Cover Letter */}
-                            <td className="px-5 py-4">
-                              {appItem.cover_letter ? (
-                                <button
-                                  onClick={() => setViewingCoverLetterApp(appItem)}
-                                  className="text-xs font-bold text-slate-600 hover:text-violet-600 bg-slate-100 hover:bg-violet-50 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-                                >
-                                  <Eye size={12} /> View Note
-                                </button>
-                              ) : (
-                                <span className="text-xs text-slate-400 italic">None</span>
-                              )}
-                            </td>
-
-                            {/* Status Badge */}
-                            <td className="px-5 py-4">
-                              <span className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                                appItem.status === "HIRED" ? "bg-emerald-100 text-emerald-700 border border-emerald-200" :
-                                appItem.status === "REJECTED" ? "bg-rose-100 text-rose-700 border border-rose-200" :
-                                appItem.status === "INTERVIEWED" ? "bg-blue-100 text-blue-700 border border-blue-200" :
-                                appItem.status === "INTERVIEW_SCHEDULED" ? "bg-violet-100 text-violet-700 border border-violet-200" :
-                                appItem.status === "SHORTLISTED" ? "bg-cyan-100 text-cyan-700 border border-cyan-200" :
-                                "bg-amber-50 text-amber-700 border border-amber-200"
-                              }`}>
-                                {appItem.status?.replace("_", " ") || "APPLIED"}
-                              </span>
-                            </td>
-
-                            {/* Action: Schedule AI Interview or View Report */}
-                            <td className="px-5 py-4">
-                              {appItem.status === "INTERVIEWED" || appItem.status === "HIRED" || appItem.status === "REJECTED" ? (
-                                <button
-                                  onClick={() => router.push(`/recruiter/interviews`)}
-                                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                                >
-                                  <Eye size={13} /> View AI Report
-                                </button>
-                              ) : (
-                                <Button
-                                  size="sm"
-                                  onClick={() => handleOpenScheduleModal(appItem)}
-                                  className="bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold py-1.5 px-3 rounded-xl flex items-center gap-1.5 shadow-sm cursor-pointer"
-                                >
-                                  <Video size={13} /> Schedule Interview
-                                </Button>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
 
             </div>
             {/* RIGHT SIDE WIDGETS (sidebar column) */}
@@ -1619,7 +1625,7 @@ font-bold
 text-slate-800
 ">
 
-                      Today's Interviews
+                      Today&apos;s Interviews
 
                     </h3>
 
@@ -2249,9 +2255,8 @@ text-slate-400
                     type="text"
                     value={formValues.title}
                     onChange={e => setFormValues(prev => ({ ...prev, title: e.target.value }))}
-                    className={`w-full px-4 py-2.5 rounded-xl border ${
-                      formErrors.title ? "border-rose-500" : "border-slate-200"
-                    } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
+                    className={`w-full px-4 py-2.5 rounded-xl border ${formErrors.title ? "border-rose-500" : "border-slate-200"
+                      } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
                     placeholder="e.g. Senior Software Engineer"
                   />
                   {formErrors.title && <span className="text-xs text-rose-500 mt-1 block">{formErrors.title}</span>}
@@ -2264,9 +2269,8 @@ text-slate-400
                   <select
                     value={formValues.company_id}
                     onChange={e => setFormValues(prev => ({ ...prev, company_id: e.target.value }))}
-                    className={`w-full px-4 py-2.5 rounded-xl border ${
-                      formErrors.company_id ? "border-rose-500" : "border-slate-200"
-                    } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
+                    className={`w-full px-4 py-2.5 rounded-xl border ${formErrors.company_id ? "border-rose-500" : "border-slate-200"
+                      } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
                   >
                     {companies.map(c => (
                       <option key={c.id} value={c.id}>
@@ -2286,9 +2290,8 @@ text-slate-400
                   value={formValues.description}
                   onChange={e => setFormValues(prev => ({ ...prev, description: e.target.value }))}
                   rows={4}
-                  className={`w-full px-4 py-2.5 rounded-xl border ${
-                    formErrors.description ? "border-rose-500" : "border-slate-200"
-                  } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
+                  className={`w-full px-4 py-2.5 rounded-xl border ${formErrors.description ? "border-rose-500" : "border-slate-200"
+                    } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
                   placeholder="Describe the job role, responsibilities, and team..."
                 />
                 {formErrors.description && <span className="text-xs text-rose-500 mt-1 block">{formErrors.description}</span>}
@@ -2395,9 +2398,8 @@ text-slate-400
                     type="number"
                     value={formValues.salary_min}
                     onChange={e => setFormValues(prev => ({ ...prev, salary_min: e.target.value }))}
-                    className={`w-full px-4 py-2.5 rounded-xl border ${
-                      formErrors.salary_min ? "border-rose-500" : "border-slate-200"
-                    } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
+                    className={`w-full px-4 py-2.5 rounded-xl border ${formErrors.salary_min ? "border-rose-500" : "border-slate-200"
+                      } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
                     placeholder="e.g. 80000"
                   />
                   {formErrors.salary_min && <span className="text-xs text-rose-500 mt-1 block">{formErrors.salary_min}</span>}
@@ -2411,9 +2413,8 @@ text-slate-400
                     type="number"
                     value={formValues.salary_max}
                     onChange={e => setFormValues(prev => ({ ...prev, salary_max: e.target.value }))}
-                    className={`w-full px-4 py-2.5 rounded-xl border ${
-                      formErrors.salary_max ? "border-rose-500" : "border-slate-200"
-                    } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
+                    className={`w-full px-4 py-2.5 rounded-xl border ${formErrors.salary_max ? "border-rose-500" : "border-slate-200"
+                      } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
                     placeholder="e.g. 120000"
                   />
                   {formErrors.salary_max && <span className="text-xs text-rose-500 mt-1 block">{formErrors.salary_max}</span>}
@@ -2439,9 +2440,8 @@ text-slate-400
                     type="number"
                     value={formValues.openings}
                     onChange={e => setFormValues(prev => ({ ...prev, openings: Number(e.target.value) }))}
-                    className={`w-full px-4 py-2.5 rounded-xl border ${
-                      formErrors.openings ? "border-rose-500" : "border-slate-200"
-                    } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
+                    className={`w-full px-4 py-2.5 rounded-xl border ${formErrors.openings ? "border-rose-500" : "border-slate-200"
+                      } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
                     min="1"
                   />
                   {formErrors.openings && <span className="text-xs text-rose-500 mt-1 block">{formErrors.openings}</span>}
@@ -2457,9 +2457,8 @@ text-slate-400
                     type="text"
                     value={formValues.location}
                     onChange={e => setFormValues(prev => ({ ...prev, location: e.target.value }))}
-                    className={`w-full px-4 py-2.5 rounded-xl border ${
-                      formErrors.location ? "border-rose-500" : "border-slate-200"
-                    } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
+                    className={`w-full px-4 py-2.5 rounded-xl border ${formErrors.location ? "border-rose-500" : "border-slate-200"
+                      } text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20`}
                     placeholder="e.g. San Francisco, CA"
                   />
                   {formErrors.location && <span className="text-xs text-rose-500 mt-1 block">{formErrors.location}</span>}

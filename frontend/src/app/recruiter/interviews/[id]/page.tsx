@@ -98,6 +98,33 @@ export default function RecruiterInterviewEvaluationPage() {
     fetchData();
   }, [interviewId]);
 
+  const handleHumanDecision = async (decision: "RECOMMEND_NEXT_ROUND" | "NEEDS_REVIEW" | "NOT_RECOMMENDED") => {
+    try {
+      setUpdatingStatus(true);
+      setError("");
+      await InterviewService.submitDecision(interviewId, decision);
+      setInterview((prev: any) => ({ ...prev, recommendation: decision }));
+    } catch (err: any) {
+      setError(err?.message || "Failed to record decision.");
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
+  const handleReviewProctoringEvent = async (
+    eventId: string,
+    processing_status: "DISMISSED" | "CONFIRMED" | "APPEAL_ACCEPTED" | "APPEAL_REJECTED"
+  ) => {
+    try {
+      const updated = await InterviewService.reviewEvent(interviewId, eventId, processing_status);
+      setProctoringEvents((prev) => prev.map((ev) => (ev.id === eventId ? updated : ev)));
+      const refreshedInterview: any = await InterviewService.getInterviewDetails(interviewId).catch(() => null);
+      if (refreshedInterview) setInterview(refreshedInterview);
+    } catch (err: any) {
+      setError(err?.message || "Failed to review proctoring event.");
+    }
+  };
+
   const handleDecision = async (decisionStatus: "HIRED" | "REJECTED") => {
     if (!interview?.application_id) {
       setError("No linked job application found for this interview.");
@@ -144,7 +171,7 @@ export default function RecruiterInterviewEvaluationPage() {
   const recBadge = evaluation?.recommendation || interview?.recommendation || "RECOMMEND";
 
   return (
-    <RoleGuard allowedRoles={["recruiter", "admin"]}>
+    <RoleGuard allowedRoles={["recruiter", "hr_manager", "hiring_manager", "admin"]}>
       <div className="min-h-screen bg-slate-50 py-8 px-6">
         <div className="max-w-6xl mx-auto space-y-6">
           
@@ -185,23 +212,41 @@ export default function RecruiterInterviewEvaluationPage() {
                   REJECTED
                 </span>
               ) : (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     size="sm"
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-                    onClick={() => handleDecision("HIRED")}
+                    variant="outline"
+                    className="border-violet-300 text-violet-700 hover:bg-violet-50 font-bold text-xs"
+                    onClick={() => handleHumanDecision("RECOMMEND_NEXT_ROUND")}
                     disabled={updatingStatus}
                   >
-                    Hire Candidate
+                    Next Round
                   </Button>
                   <Button
                     size="sm"
                     variant="outline"
-                    className="border-rose-300 text-rose-700 hover:bg-rose-50 font-bold"
+                    className="border-amber-300 text-amber-700 hover:bg-amber-50 font-bold text-xs"
+                    onClick={() => handleHumanDecision("NEEDS_REVIEW")}
+                    disabled={updatingStatus}
+                  >
+                    Needs Review
+                  </Button>
+                  <Button
+                    size="sm"
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs"
+                    onClick={() => handleDecision("HIRED")}
+                    disabled={updatingStatus}
+                  >
+                    Hire
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="border-rose-300 text-rose-700 hover:bg-rose-50 font-bold text-xs"
                     onClick={() => handleDecision("REJECTED")}
                     disabled={updatingStatus}
                   >
-                    Reject Candidate
+                    Reject
                   </Button>
                 </div>
               )}
@@ -357,9 +402,25 @@ export default function RecruiterInterviewEvaluationPage() {
             </div>
           )}
 
+          {/* Suggested Follow-up Topics & Per-Question Evaluation */}
+          {evaluation?.decision_tree_json?.suggested_followup_topics?.length > 0 && (
+            <div className="bg-white rounded-3xl border border-slate-200 p-8 shadow-sm space-y-3">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Sparkles size={18} className="text-violet-600" /> Suggested Hiring Team Follow-Up Topics
+              </h3>
+              <ul className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-sm text-slate-700">
+                {evaluation.decision_tree_json.suggested_followup_topics.map((topic: string, idx: number) => (
+                  <li key={idx} className="p-3 rounded-xl bg-violet-50/50 border border-violet-100 font-medium">
+                    • {topic}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {/* Integrity & Proctoring Signals Card */}
           <div className="bg-white rounded-3xl border border-slate-200 p-8 shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 {proctoringEvents.length === 0 ? (
                   <ShieldCheck size={20} className="text-emerald-600" />
@@ -368,13 +429,18 @@ export default function RecruiterInterviewEvaluationPage() {
                 )}
                 Integrity & Proctoring Signals
               </h3>
-              <span className={`px-3 py-1 rounded-full text-xs font-bold ${
-                proctoringEvents.length === 0
-                  ? "bg-emerald-100 text-emerald-700"
-                  : "bg-amber-100 text-amber-700"
-              }`}>
-                {proctoringEvents.length === 0 ? "High Integrity" : `${proctoringEvents.length} Signals Logged`}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-800 border border-slate-200">
+                  Integrity Score: {typeof interview?.integrity_score === "number" ? interview.integrity_score.toFixed(0) : 100}/100
+                </span>
+                <span className={`px-3 py-1 rounded-full text-xs font-bold ${
+                  proctoringEvents.length === 0
+                    ? "bg-emerald-100 text-emerald-700"
+                    : "bg-amber-100 text-amber-700"
+                }`}>
+                  {proctoringEvents.length === 0 ? "High Integrity" : `${proctoringEvents.length} Signals Logged`}
+                </span>
+              </div>
             </div>
 
             {proctoringEvents.length === 0 ? (
@@ -386,38 +452,94 @@ export default function RecruiterInterviewEvaluationPage() {
               <div className="space-y-2">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
                   <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100">
-                    <span className="text-xs text-slate-500 font-medium">Tab Switches</span>
+                    <span className="text-xs text-slate-500 font-medium">Focus / Visibility / Fullscreen</span>
                     <p className="text-lg font-bold text-slate-800">
-                      {proctoringEvents.filter((e) => e.event_type?.includes("tab") || e.event_type?.includes("focus")).length}
+                      {proctoringEvents.filter((e) => {
+                        const t = (e.event_type || "").toUpperCase();
+                        return t.includes("TAB") || t.includes("FOCUS") || t.includes("VISIBILITY") || t.includes("FULLSCREEN");
+                      }).length}
                     </p>
                   </div>
                   <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100">
-                    <span className="text-xs text-slate-500 font-medium">Visual Alerts</span>
+                    <span className="text-xs text-slate-500 font-medium">Visual / Face Signals</span>
                     <p className="text-lg font-bold text-slate-800">
-                      {proctoringEvents.filter((e) => e.event_type?.includes("face")).length}
+                      {proctoringEvents.filter((e) => {
+                        const t = (e.event_type || "").toUpperCase();
+                        return t.includes("FACE") || t.includes("FRAME") || t.includes("ATTENTION");
+                      }).length}
                     </p>
                   </div>
                   <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100">
-                    <span className="text-xs text-slate-500 font-medium">Audio / Other</span>
+                    <span className="text-xs text-slate-500 font-medium">Technical / Audio Signals</span>
                     <p className="text-lg font-bold text-slate-800">
-                      {proctoringEvents.filter((e) => !e.event_type?.includes("tab") && !e.event_type?.includes("focus") && !e.event_type?.includes("face")).length}
+                      {proctoringEvents.filter((e) => {
+                        const t = (e.event_type || "").toUpperCase();
+                        return t.includes("CAMERA") || t.includes("MICROPHONE") || t.includes("SCREEN_SHARE") || t.includes("VOICE") || t.includes("SILENCE") || t.includes("NETWORK") || t.includes("WEBSOCKET");
+                      }).length}
                     </p>
                   </div>
                 </div>
 
-                <div className="max-h-48 overflow-y-auto space-y-2">
-                  {proctoringEvents.map((ev, i) => (
-                    <div key={i} className="flex items-center justify-between text-xs p-2.5 bg-slate-50 rounded-xl border border-slate-100">
-                      <div className="flex items-center gap-2">
-                        <span className={`w-2 h-2 rounded-full ${ev.severity === "high" ? "bg-rose-500" : ev.severity === "medium" ? "bg-amber-500" : "bg-slate-400"}`} />
-                        <span className="font-semibold text-slate-800 uppercase">{ev.event_type?.replace(/_/g, " ")}</span>
-                        {ev.description && <span className="text-slate-500">({ev.description})</span>}
+                <div className="max-h-72 overflow-y-auto space-y-2">
+                  {proctoringEvents.map((ev, i) => {
+                    const cat = ev?.event_metadata?.category || "";
+                    const isTech = cat === "technical_interruption";
+                    return (
+                    <div key={ev.id || i} className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={`w-2 h-2 rounded-full ${ev.severity === "high" ? "bg-rose-500" : ev.severity === "medium" ? "bg-amber-500" : "bg-slate-400"}`} />
+                          <span className="font-bold text-slate-800 uppercase">{ev.event_type?.replace(/_/g, " ")}</span>
+                          {cat && (
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${isTech ? "bg-blue-100 text-blue-700" : "bg-slate-200 text-slate-700"}`}>
+                              {isTech ? "Technical Failure" : cat.replace(/_/g, " ")}
+                            </span>
+                          )}
+                          {typeof ev.confidence_score === "number" && (
+                            <span className="px-2 py-0.5 bg-slate-200/70 rounded text-[10px] font-mono text-slate-700">
+                              {(ev.confidence_score * 100).toFixed(0)}% conf
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 bg-violet-100 text-violet-700 rounded text-[10px] font-bold">
+                            {ev.processing_status || "RECORDED"}
+                          </span>
+                          {ev.description && <span className="text-slate-500">({ev.description})</span>}
+                        </div>
+                        <span className="text-slate-400 shrink-0">
+                          {ev.occurred_at ? new Date(ev.occurred_at).toLocaleTimeString() : ev.created_at ? new Date(ev.created_at).toLocaleTimeString() : ""}
+                        </span>
                       </div>
-                      <span className="text-slate-400">
-                        {ev.occurred_at ? new Date(ev.occurred_at).toLocaleTimeString() : ev.created_at ? new Date(ev.created_at).toLocaleTimeString() : ""}
-                      </span>
+                      {ev.candidate_explanation && (
+                        <div className="bg-white p-2.5 rounded-lg border border-amber-200 text-slate-700">
+                          <strong>Candidate Appeal:</strong> {ev.candidate_explanation}
+                        </div>
+                      )}
+                      {ev.id && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            onClick={() => handleReviewProctoringEvent(ev.id, ev.candidate_explanation ? "APPEAL_ACCEPTED" : "DISMISSED")}
+                            className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg font-bold text-[11px] cursor-pointer"
+                          >
+                            {ev.candidate_explanation ? "Accept Appeal & Restore" : "Dismiss Signal"}
+                          </button>
+                          {ev.candidate_explanation && (
+                            <button
+                              onClick={() => handleReviewProctoringEvent(ev.id, "APPEAL_REJECTED")}
+                              className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold text-[11px] cursor-pointer"
+                            >
+                              Reject Appeal
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleReviewProctoringEvent(ev.id, "CONFIRMED")}
+                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg font-bold text-[11px] cursor-pointer"
+                          >
+                            Confirm Log
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  ))}
+                  );})}
                 </div>
               </div>
             )}

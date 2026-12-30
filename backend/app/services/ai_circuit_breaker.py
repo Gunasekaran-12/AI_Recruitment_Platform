@@ -36,13 +36,14 @@ class AICircuitBreaker:
         if settings.GEMINI_API_KEY:
             try:
                 res = await asyncio.wait_for(
-                    self._call_gemini(prompt, system_instruction, temperature),
-                    timeout=10.0
+                    self._call_gemini(prompt, system_instruction, temperature, max_tokens),
+                    timeout=15.0
                 )
                 latency = round((time.time() - start_time) * 1000, 2)
                 return {
                     "text": res,
                     "provider_used": "gemini",
+                    "model": settings.GEMINI_MODEL,
                     "latency_ms": latency,
                     "status": "success"
                 }
@@ -92,18 +93,41 @@ class AICircuitBreaker:
                 "errors": errors + [f"Ollama: {str(e)}"]
             }
 
-    async def _call_gemini(self, prompt: str, system_instruction: str, temperature: float) -> str:
+    async def _call_gemini(
+        self,
+        prompt: str,
+        system_instruction: str,
+        temperature: float,
+        max_tokens: int = 1000,
+    ) -> str:
         import httpx
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={settings.GEMINI_API_KEY}"
+        model_name = settings.GEMINI_MODEL or "gemini-3.5-flash-lite"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
         payload = {
-            "contents": [{"parts": [{"text": f"{system_instruction}\n\n{prompt}"}]}],
-            "generationConfig": {"temperature": temperature}
+            "system_instruction": {"parts": [{"text": system_instruction}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": temperature,
+                "maxOutputTokens": max_tokens,
+            },
         }
         async with httpx.AsyncClient() as client:
-            resp = await client.post(url, json=payload, timeout=9.0)
+            resp = await client.post(
+                url,
+                headers={"x-goog-api-key": settings.GEMINI_API_KEY or ""},
+                json=payload,
+                timeout=14.0,
+            )
             resp.raise_for_status()
             data = resp.json()
-            return data["candidates"][0]["content"]["parts"][0]["text"]
+            candidates = data.get("candidates") or []
+            if not candidates:
+                raise ValueError("Gemini returned empty candidates list.")
+            parts = candidates[0].get("content", {}).get("parts") or []
+            texts = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")]
+            if not texts:
+                raise ValueError("Gemini returned empty text parts.")
+            return "".join(texts).strip()
 
     async def _call_openai(self, prompt: str, system_instruction: str, temperature: float, max_tokens: int) -> str:
         import httpx

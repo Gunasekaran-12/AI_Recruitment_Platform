@@ -163,6 +163,9 @@ class RoleChecker:
 
 # Convenient shortcut dependencies for common roles
 require_admin = RoleChecker([UserRole.ADMIN])
-require_recruiter = RoleChecker([UserRole.RECRUITER, UserRole.ADMIN])
+require_hr_manager = RoleChecker([UserRole.HR_MANAGER, UserRole.ADMIN])
+require_hiring_manager = RoleChecker([UserRole.HIRING_MANAGER, UserRole.HR_MANAGER, UserRole.ADMIN])
+require_recruiter = RoleChecker([UserRole.RECRUITER, UserRole.HR_MANAGER, UserRole.ADMIN])
+require_hiring_team = RoleChecker([UserRole.RECRUITER, UserRole.HR_MANAGER, UserRole.HIRING_MANAGER, UserRole.ADMIN])
 require_candidate = RoleChecker([UserRole.CANDIDATE, UserRole.ADMIN])
 

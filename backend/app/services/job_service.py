@@ -60,6 +60,12 @@ class JobService:
                 detail=f"Company with ID '{job_data.company_id}' does not exist."
             )
 
+        if user_role_str == UserRole.RECRUITER.value and company.created_by and str(company.created_by) != str(current_user.id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only post jobs under a company you own."
+            )
+
         payload = job_data.model_dump()
         # Convert enum types to plain string values if needed
         for key in ["employment_type", "experience_level", "work_mode"]:

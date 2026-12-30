@@ -122,11 +122,13 @@ export default function CompanyProfilePage() {
         hiringFunnel: analytics.hiring_funnel || [],
       });
 
-      // 3. Fetch company info
-      const companiesRes: any = await api.get("/companies?size=50").catch(() => null);
-      const companyItems = companiesRes?.items || companiesRes?.data?.items || [];
-      
-      const myCompany = companyItems.find((c: any) => c.created_by === currentUser?.id) || companyItems[0];
+      // 3. Fetch recruiter company info securely via /companies/me
+      let myCompany: any = await api.get("/companies/me").catch(() => null);
+      if (!myCompany) {
+        const companiesRes: any = await api.get("/companies?size=50").catch(() => null);
+        const companyItems = companiesRes?.items || companiesRes?.data?.items || [];
+        myCompany = companyItems.find((c: any) => c.created_by === currentUser?.id) || null;
+      }
 
       if (myCompany) {
         setCompanyId(myCompany.id);
@@ -142,6 +144,8 @@ export default function CompanyProfilePage() {
           linkedin_url: myCompany.linkedin_url || "",
           description: myCompany.description || "",
         });
+      } else {
+        setCompanyId(null);
       }
     } catch (err) {
       console.error("Failed loading recruiter profile data", err);
@@ -222,7 +226,7 @@ export default function CompanyProfilePage() {
   // Calculate completeness percentage
   const completeness = React.useMemo(() => {
     let filled = 0;
-    let total = 8;
+    const total = 8;
     if (userForm.first_name) filled++;
     if (userForm.last_name) filled++;
     if (userForm.phone_number) filled++;
@@ -235,7 +239,7 @@ export default function CompanyProfilePage() {
   }, [userForm, companyForm]);
 
   return (
-    <RoleGuard allowedRoles={["recruiter", "admin"]}>
+    <RoleGuard allowedRoles={["recruiter", "hr_manager", "admin"]}>
       <div className="min-h-screen bg-slate-50/70 pb-16 font-sans">
 
         {/* TOAST */}
@@ -256,7 +260,7 @@ export default function CompanyProfilePage() {
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
 
           {/* HERO BANNER SECTION */}
-          <div className="relative bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl overflow-hidden shadow-2xl border border-slate-800">
+          <div data-tour="company-profile" className="relative bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl overflow-hidden shadow-2xl border border-slate-800">
             {/* Ambient Lighting Orbs */}
             <div className="absolute inset-0 opacity-25 pointer-events-none">
               <div className="absolute top-0 right-1/4 w-96 h-96 bg-violet-600 rounded-full blur-3xl" />

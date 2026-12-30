@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     # ==========================================================
     OPENAI_API_KEY: str | None = None
     GEMINI_API_KEY: str | None = None
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 
     # Local AI Stack
     OLLAMA_BASE_URL: str = "http://localhost:11434"
@@ -61,6 +62,13 @@ class Settings(BaseSettings):
     # ==========================================================
     UPLOAD_DIRECTORY: str = "uploads"
     MAX_UPLOAD_SIZE: int = 10 * 1024 * 1024
+
+    # ==========================================================
+    # Security, Webhooks & Rate Limiting
+    # ==========================================================
+    WEBHOOK_SECRET: str | None = None
+    TRUSTED_HOSTS: list[str] = ["localhost", "127.0.0.1", "testserver", "*.localhost"]
+    RATE_LIMIT_AUTH_PER_MINUTE: int = 30
 
     # ==========================================================
     # CORS Configuration

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies.auth import get_current_active_user, require_candidate, require_recruiter
+from app.dependencies.auth import get_current_active_user, require_candidate, require_hiring_team, require_recruiter
 from app.database.session import get_db
 from app.models.user import User
 from app.schemas.job_application import (
@@ -120,7 +120,7 @@ async def get_job_applications(
         pattern="^(asc|desc)$"
     ),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_recruiter)
+    current_user: User = Depends(require_hiring_team)
 ) -> PaginatedJobApplicationResponse:
 
     """
@@ -158,8 +158,10 @@ async def list_applications(
     limit: int | None = Query(default=None, ge=1, le=100),
     offset: int | None = Query(default=None, ge=0),
     candidate: str | None = Query(default=None, description="Filter by candidate ID"),
+    candidate_id: str | None = Query(default=None, description="Alias for candidate"),
     recruiter: str | None = Query(default=None, description="Filter by recruiter ID"),
     job: str | None = Query(default=None, description="Filter by job ID"),
+    job_id: str | None = Query(default=None, description="Alias for job"),
     company: str | None = Query(default=None, description="Filter by company ID"),
     status: str | None = Query(default=None, description="Filter by status"),
     start_date: datetime | None = Query(default=None, description="Filter by start applied date"),
@@ -174,14 +176,16 @@ async def list_applications(
     """
     effective_size = limit if limit is not None else size
     effective_page = (offset // effective_size + 1) if offset is not None and effective_size > 0 else page
+    effective_candidate = candidate or candidate_id
+    effective_job = job or job_id
 
     return await application_service.list_applications(
         db=db,
         page=effective_page,
         size=effective_size,
-        candidate_id=candidate,
+        candidate_id=effective_candidate,
         recruiter_id=recruiter,
-        job_id=job,
+        job_id=effective_job,
         company_id=company,
         status_filter=status,
         start_date=start_date,
@@ -326,7 +330,7 @@ async def hire_candidate(
     application_id: str,
     payload: HireRejectPayload | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_recruiter)
+    current_user: User = Depends(require_hiring_team)
 ) -> JobApplicationResponse:
     """
     Mark a candidate as HIRED for this job application.
@@ -355,7 +359,7 @@ async def reject_candidate(
     application_id: str,
     payload: HireRejectPayload | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_recruiter)
+    current_user: User = Depends(require_hiring_team)
 ) -> JobApplicationResponse:
     """
     Mark a candidate as REJECTED for this job application.

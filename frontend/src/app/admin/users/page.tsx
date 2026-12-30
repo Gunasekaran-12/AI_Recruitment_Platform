@@ -30,6 +30,15 @@ export default function AdminUsersPage() {
   const [statusFilter, setStatusFilter] = useState("");
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [newUserForm, setNewUserForm] = useState({
+    first_name: "",
+    last_name: "",
+    email: "",
+    password: "",
+    role: "hr_manager",
+  });
 
   const showToast = (message: string, type: "success" | "error" = "success") => {
     setToast({ message, type });
@@ -76,6 +85,22 @@ export default function AdminUsersPage() {
     }
   };
 
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setCreatingUser(true);
+      await UserService.adminCreateUser(newUserForm);
+      showToast(`Provisioned ${newUserForm.role} user ${newUserForm.email} successfully!`);
+      setShowCreateModal(false);
+      setNewUserForm({ first_name: "", last_name: "", email: "", password: "", role: "hr_manager" });
+      await fetchUsers();
+    } catch (err: any) {
+      showToast(err?.message || "Failed to provision user", "error");
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
   const totalPages = Math.max(1, Math.ceil(total / size));
 
   return (
@@ -97,7 +122,7 @@ export default function AdminUsersPage() {
           </div>
         )}
 
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+        <div data-tour="admin-users" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
 
           {/* HEADER */}
           <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-800 text-white shadow-2xl relative overflow-hidden">
@@ -113,16 +138,25 @@ export default function AdminUsersPage() {
                 </p>
               </div>
 
-              <Button
-                variant="outline"
-                size="sm"
-                isLoading={loading}
-                onClick={fetchUsers}
-                leftIcon={<RefreshCw size={14} />}
-                className="bg-white/10 border-white/20 text-white hover:bg-white/20 text-xs font-bold backdrop-blur-md"
-              >
-                Refresh Users
-              </Button>
+              <div className="flex items-center gap-3">
+                <Button
+                  size="sm"
+                  onClick={() => setShowCreateModal(true)}
+                  className="bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold"
+                >
+                  + Provision Role User
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  isLoading={loading}
+                  onClick={fetchUsers}
+                  leftIcon={<RefreshCw size={14} />}
+                  className="bg-white/10 border-white/20 text-white hover:bg-white/20 text-xs font-bold backdrop-blur-md"
+                >
+                  Refresh Users
+                </Button>
+              </div>
             </div>
           </div>
 
@@ -148,6 +182,8 @@ export default function AdminUsersPage() {
                 <option value="">All Roles</option>
                 <option value="candidate">Candidate</option>
                 <option value="recruiter">Recruiter</option>
+                <option value="hr_manager">HR Manager</option>
+                <option value="hiring_manager">Hiring Manager</option>
                 <option value="admin">Admin</option>
               </select>
 
@@ -278,6 +314,80 @@ export default function AdminUsersPage() {
           </div>
 
         </div>
+
+        {showCreateModal && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-slate-200 p-6 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h2 className="text-lg font-bold text-slate-900">Provision Organizational User</h2>
+                <button onClick={() => setShowCreateModal(false)} className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer">
+                  <X size={18} />
+                </button>
+              </div>
+              <form onSubmit={handleCreateUser} className="space-y-3.5 text-sm">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-slate-600">First Name</label>
+                    <input
+                      required
+                      value={newUserForm.first_name}
+                      onChange={(e) => setNewUserForm({ ...newUserForm, first_name: e.target.value })}
+                      className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-600">Last Name</label>
+                    <input
+                      required
+                      value={newUserForm.last_name}
+                      onChange={(e) => setNewUserForm({ ...newUserForm, last_name: e.target.value })}
+                      className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Email</label>
+                  <input
+                    required
+                    type="email"
+                    value={newUserForm.email}
+                    onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Role</label>
+                  <select
+                    value={newUserForm.role}
+                    onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
+                  >
+                    <option value="hr_manager">HR Manager</option>
+                    <option value="hiring_manager">Hiring Manager</option>
+                    <option value="recruiter">Recruiter</option>
+                    <option value="candidate">Candidate</option>
+                    <option value="admin">Administrator</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Temporary Password (min 8 chars)</label>
+                  <input
+                    required
+                    minLength={8}
+                    type="password"
+                    value={newUserForm.password}
+                    onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
+                    className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setShowCreateModal(false)}>Cancel</Button>
+                  <Button type="submit" isLoading={creatingUser}>Create User</Button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     </RoleGuard>
   );

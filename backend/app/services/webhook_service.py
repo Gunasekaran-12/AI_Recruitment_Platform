@@ -11,14 +11,16 @@ import logging
 import time
 import httpx
 from typing import Any
+from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
+settings = get_settings()
 
 
 class WebhookService:
     def __init__(self):
         self.webhook_url = None
-        self.secret_key = "ai_recruitment_webhook_secret"
+        self.secret_key = settings.WEBHOOK_SECRET or settings.JWT_SECRET_KEY
 
     async def dispatch_event(
         self,

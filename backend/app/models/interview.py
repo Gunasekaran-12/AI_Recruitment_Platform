@@ -43,6 +43,9 @@ class InterviewRound(str, enum.Enum):
 
 
 class InterviewStatus(str, enum.Enum):
+    INVITED = "INVITED"
+    ACCEPTED = "ACCEPTED"
+    DECLINED = "DECLINED"
     SCHEDULED = "SCHEDULED"
     WAITING = "WAITING"
     IN_PROGRESS = "IN_PROGRESS"
@@ -123,6 +126,14 @@ class Interview(Base):
     duration: Mapped[int | None] = mapped_column(Integer, default=0, nullable=True) # duration in seconds
     current_question: Mapped[int | None] = mapped_column(Integer, default=0, nullable=True)
     total_questions: Mapped[int | None] = mapped_column(Integer, default=6, nullable=True)
+
+    # Invitation & Candidate Response Lifecycle
+    invited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", nullable=False)
+    screen_share_required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    candidate_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Next-Gen System Features
     is_practice: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

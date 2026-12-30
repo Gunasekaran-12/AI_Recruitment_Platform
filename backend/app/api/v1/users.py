@@ -5,6 +5,8 @@ User API Routes
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rate_limit import enforce_auth_rate_limit
+
 from app.dependencies.auth import get_current_active_user, require_admin
 from app.database.session import get_db
 from app.models.user import User
@@ -72,18 +74,48 @@ async def list_users(
     "",
     response_model=UserResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_auth_rate_limit)],
     summary="Register New User Account",
-    description="Public registration endpoint for Candidates, Recruiters, or Admins."
+    description="Public registration endpoint for Candidates and Recruiters. Privileged roles cannot be self-assigned."
 )
 @router.post(
     "/",
     response_model=UserResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_auth_rate_limit)],
     include_in_schema=False
 )
 async def create_user(
     user_data: UserCreate,
     db: AsyncSession = Depends(get_db)
+):
+    requested_role = (user_data.role.value if hasattr(user_data.role, "value") else str(user_data.role)).lower()
+    if requested_role not in ["candidate", "recruiter"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public registration only permits 'candidate' or 'recruiter' roles."
+        )
+    try:
+        user = await user_service.create_user(db, user_data)
+        return user
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
+
+
+@router.post(
+    "/admin-create",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create User With Any Role (Admin Only)",
+    description="Allows Administrators to provision Admin, HR Manager, Hiring Manager, Recruiter, or Candidate accounts."
+)
+async def admin_create_user(
+    user_data: UserCreate,
+    db: AsyncSession = Depends(get_db),
+    admin_user: User = Depends(require_admin),
 ):
     try:
         user = await user_service.create_user(db, user_data)
@@ -96,20 +128,26 @@ async def create_user(
 
 
 # ==========================================================
-# Get User By ID (Protected Endpoint - Any Authenticated User)
+# Get User By ID (Protected Endpoint - Self or Privileged Staff)
 # ==========================================================
 
 @router.get(
     "/{user_id}",
     response_model=UserResponse,
     summary="Get User Details by ID",
-    description="Protected endpoint. Requires valid Access Token."
+    description="Protected endpoint. Requires ownership or staff/admin privileges."
 )
 async def get_user(
     user_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
+    role_str = (current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)).lower()
+    if str(current_user.id) != str(user_id) and role_str not in ["admin", "recruiter", "hr_manager", "hiring_manager"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to inspect another user's account."
+        )
     user = await user_service.get_user_by_id(db, user_id)
     if not user:
         raise HTTPException(
@@ -186,7 +224,8 @@ async def update_user(
     current_user: User = Depends(get_current_active_user)
 ) -> UserResponse:
     # Security check: User can only update their own profile, unless they are admin
-    if current_user.id != user_id and current_user.role != "admin":
+    curr_role = (current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)).lower()
+    if str(current_user.id) != str(user_id) and curr_role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to update this user."

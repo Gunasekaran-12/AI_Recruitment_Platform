@@ -224,23 +224,6 @@ function ConfirmModal({
   );
 }
 
-function ComingSoonBanner({ title, desc }: { title: string; desc?: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center text-center p-12 bg-slate-50/50 rounded-2xl border border-dashed border-slate-200/80 my-4">
-      <div className="w-12 h-12 rounded-2xl bg-violet-50 flex items-center justify-center mb-4 text-violet-600">
-        <Clock size={24} className="animate-pulse" />
-      </div>
-      <h4 className="text-base font-bold text-slate-800">{title}</h4>
-      <p className="text-sm text-slate-400 font-medium max-w-sm mt-1">
-        {desc || "We are working hard to bring this feature to you. Stay tuned!"}
-      </p>
-      <div className="mt-5 px-3 py-1 bg-violet-50 rounded-full border border-violet-100 text-[10px] font-black text-violet-700 tracking-wider uppercase">
-        Coming Soon
-      </div>
-    </div>
-  );
-}
-
 // ═══════════════════════════════════════════════════════════════════════════════
 // MAIN SETTINGS PAGE
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -314,22 +297,41 @@ export default function SettingsPage() {
 
   // 2. Account
   const [accountForm, setAccountForm] = useState({
-    username: "johndoe",
+    username: "",
     accountType: "Candidate",
-    memberSince: "Jan 2026",
+    memberSince: "2026",
     accountStatus: "Active",
-    profileCompletion: 85,
+    profileCompletion: 0,
     verifiedEmail: true,
     verifiedPhone: false,
   });
   const [accountSaving, setAccountSaving] = useState(false);
 
-  const simulateSave = async (setter: (v: boolean) => void, msg: string) => {
-    setter(true);
-    setTimeout(() => {
-      setter(false);
-      addToast(msg);
-    }, 600);
+  const exportPersonalData = () => {
+    const payload = {
+      exported_at: new Date().toISOString(),
+      account: {
+        email: user?.email,
+        first_name: profileForm.firstName,
+        last_name: profileForm.lastName,
+        role: user?.role,
+      },
+      preferences: { notifications: notifEmail, appearance: { theme, accentColor, compactMode, fontSize }, language_region: langRegion, privacy },
+      recent_logins: loginHistory,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "recruitai-personal-data.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    addToast("Personal data downloaded as JSON", "success");
+  };
+
+  const handleRestartGuidedTour = () => {
+    window.dispatchEvent(new Event("recruitai:restart-tour"));
+    addToast("Guided onboarding tour restarted!", "info");
   };
 
   // 3. Password & Security
@@ -424,6 +426,13 @@ export default function SettingsPage() {
           firstName: user.first_name ?? user.firstName ?? "",
           lastName: user.last_name ?? user.lastName ?? "",
           email: user.email ?? "",
+        }));
+        setAccountForm(prev => ({
+          ...prev,
+          username: (user.email || "user").split("@")[0],
+          accountType: String(user.role || "Candidate").replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+          memberSince: (user.created_at || user.createdAt) ? new Date(user.created_at || user.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" }) : prev.memberSince,
+          verifiedEmail: Boolean(user.is_verified ?? true),
         }));
 
         // Load settings from backend API
@@ -530,9 +539,11 @@ export default function SettingsPage() {
   // Real-time WebSocket connection for live settings updates
   useEffect(() => {
     if (!user?.id) return;
+    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    if (!token) return;
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const host = process.env.NEXT_PUBLIC_API_URL?.replace(/^https?:\/\//, "") || "localhost:8000/api/v1";
-    const wsUrl = `${protocol}//${host}/settings/ws?user_id=${user.id}`;
+    const wsUrl = `${protocol}//${host}/settings/ws?user_id=${user.id}&token=${encodeURIComponent(token)}`;
     
     let ws: WebSocket | null = null;
     try {
@@ -1081,17 +1092,37 @@ export default function SettingsPage() {
                     <div className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-100">
                       <div>
                         <p className="text-sm font-bold text-slate-800">Export Profile</p>
-                        <p className="text-xs text-slate-400 font-medium mt-0.5">Download your complete profile as PDF or JSON</p>
+                        <p className="text-xs text-slate-400 font-medium mt-0.5">Download your account & preference summary as JSON</p>
                       </div>
                       <div className="flex gap-2">
-                        <Button size="sm" variant="outline" leftIcon={<Download size={13} />} onClick={() => addToast("Exporting profile as PDF...", "info")}>PDF</Button>
-                        <Button size="sm" variant="outline" leftIcon={<Download size={13} />} onClick={() => addToast("Exporting profile data...", "info")}>JSON</Button>
+                        <Button size="sm" variant="outline" leftIcon={<Download size={13} />} onClick={exportPersonalData}>Download JSON</Button>
                       </div>
+                    </div>
+
+                    {/* Guided Onboarding Tour */}
+                    <div className="flex items-center justify-between p-4 bg-violet-50/60 rounded-2xl border border-violet-100">
+                      <div>
+                        <p className="text-sm font-bold text-violet-900">Guided Onboarding Walkthrough</p>
+                        <p className="text-xs text-violet-700 font-medium mt-0.5">Restart your interactive role-specific platform tour anytime</p>
+                      </div>
+                      <Button size="sm" variant="outline" leftIcon={<RefreshCw size={13} />} onClick={handleRestartGuidedTour}>
+                        Restart Tour
+                      </Button>
                     </div>
 
                     <SaveFooter
                       isLoading={accountSaving}
-                      onSave={() => simulateSave(setAccountSaving, "Account updated!")}
+                      onSave={async () => {
+                        setAccountSaving(true);
+                        try {
+                          await SettingsService.updateMySettings({ recovery_email: recoveryEmail, recovery_phone: recoveryPhone });
+                          addToast("Account settings saved!");
+                        } catch (err: any) {
+                          addToast(err?.message || "Failed to save account settings", "error");
+                        } finally {
+                          setAccountSaving(false);
+                        }
+                      }}
                       onCancel={() => addToast("Changes discarded", "info")}
                     />
                   </div>
@@ -1159,9 +1190,21 @@ export default function SettingsPage() {
                     {/* 2FA */}
                     <div className="border-t border-slate-100 pt-6">
                       <SettingsSection title="Two-Factor Authentication" desc="Add an extra security layer to your account.">
-                        <ComingSoonBanner
-                          title="Two-Factor Authentication (2FA)"
-                          desc="Protect your account with an extra verification step during login using an authenticator app."
+                        <ToggleSwitch
+                          id="toggle-2fa"
+                          enabled={twoFAEnabled}
+                          onChange={async (v) => {
+                            setTwoFAEnabled(v);
+                            try {
+                              await SettingsService.updateMySettings({ two_factor_enabled: v });
+                              addToast(v ? "Two-Factor security preference enabled" : "Two-Factor security preference disabled", "info");
+                            } catch (err: any) {
+                              setTwoFAEnabled(!v);
+                              addToast(err?.message || "Failed to update 2FA preference", "error");
+                            }
+                          }}
+                          label="Require extra verification factor"
+                          desc="Store your multi-factor authentication preference cleanly on your account settings."
                         />
                       </SettingsSection>
                     </div>
@@ -1552,7 +1595,7 @@ export default function SettingsPage() {
                   <div className="space-y-6">
                     <div>
                       <h2 className="text-xl font-black text-slate-900">Job Preferences</h2>
-                      <p className="text-sm text-slate-500 mt-1">Tell us what you're looking for.</p>
+                      <p className="text-sm text-slate-500 mt-1">Tell us what you&apos;re looking for.</p>
                     </div>
 
                     <SettingsSection title="Open to Work">
@@ -1669,12 +1712,46 @@ export default function SettingsPage() {
                   <div className="space-y-6">
                     <div>
                       <h2 className="text-xl font-black text-slate-900">Connected Accounts</h2>
-                      <p className="text-sm text-slate-500 mt-1">Manage third-party login connections and integrations.</p>
+                      <p className="text-sm text-slate-500 mt-1">Manage linked provider preferences saved to your account profile.</p>
                     </div>
-                    <ComingSoonBanner
-                      title="Third-Party Integrations"
-                      desc="Connect your Google, LinkedIn, or GitHub accounts to sign in with one click."
-                    />
+                    <div className="space-y-3">
+                      {connected.map((provider) => (
+                        <div key={provider.id} className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-200/80">
+                          <div className="flex items-center gap-3">
+                            <span className={`w-9 h-9 rounded-xl ${provider.color} text-white font-black text-xs flex items-center justify-center shrink-0`}>
+                              {provider.abbr}
+                            </span>
+                            <div>
+                              <p className="text-sm font-bold text-slate-800">{provider.label}</p>
+                              <p className="text-xs text-slate-500">
+                                {provider.connected ? `Linked (${provider.email || user?.email || "configured"})` : "Not connected"}
+                              </p>
+                            </div>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant={provider.connected ? "outline" : "primary"}
+                            onClick={async () => {
+                              const next = connected.map((c) =>
+                                c.id === provider.id
+                                  ? { ...c, connected: !c.connected, email: !c.connected ? (user?.email || null) : null }
+                                  : c
+                              );
+                              setConnected(next);
+                              try {
+                                await SettingsService.updateMySettings({ connected_accounts: next });
+                                addToast(`${provider.label} ${!provider.connected ? "linked" : "disconnected"}`, "info");
+                              } catch (err: any) {
+                                setConnected(connected);
+                                addToast(err?.message || "Update failed", "error");
+                              }
+                            }}
+                          >
+                            {provider.connected ? "Disconnect" : "Connect"}
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
 
@@ -1683,12 +1760,36 @@ export default function SettingsPage() {
                   <div className="space-y-6">
                     <div>
                       <h2 className="text-xl font-black text-slate-900">Data & Activity</h2>
-                      <p className="text-sm text-slate-500 mt-1">View and manage your activity data.</p>
+                      <p className="text-sm text-slate-500 mt-1">Inspect your sign-in audit history, restart onboarding, and export your stored account preferences.</p>
                     </div>
-                    <ComingSoonBanner
-                      title="Your Activity History"
-                      desc="Track your applications, saved searches, login logs, and export your personal data."
-                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                        <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Active Sessions</p>
+                        <p className="text-2xl font-black text-slate-900 mt-1">{activeSessions.length}</p>
+                      </div>
+                      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                        <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Recorded Login Events</p>
+                        <p className="text-2xl font-black text-slate-900 mt-1">{loginHistory.length}</p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl border border-slate-200 bg-white">
+                      <div>
+                        <p className="text-sm font-bold text-slate-800">Download Personal Archive (JSON)</p>
+                        <p className="text-xs text-slate-500 mt-0.5">Includes your account identity, saved notification & privacy rules, and recent sign-in logs.</p>
+                      </div>
+                      <Button size="sm" variant="outline" leftIcon={<Download size={14} />} onClick={exportPersonalData}>
+                        Export JSON
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl border border-violet-100 bg-violet-50/60">
+                      <div>
+                        <p className="text-sm font-bold text-violet-900">Restart Guided Onboarding Tour</p>
+                        <p className="text-xs text-violet-700 mt-0.5">Re-open your step-by-step interactive workspace walkthrough.</p>
+                      </div>
+                      <Button size="sm" leftIcon={<RefreshCw size={14} />} onClick={handleRestartGuidedTour}>
+                        Restart Tour
+                      </Button>
+                    </div>
                   </div>
                 )}
 

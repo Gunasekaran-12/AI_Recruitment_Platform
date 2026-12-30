@@ -91,6 +91,24 @@ class ResumeParserService:
         except Exception as e:
             logger.debug(f"python-docx extraction failed: {e}")
 
+        # Stdlib DOCX ZIP XML extraction fallback
+        try:
+            import zipfile
+            import xml.etree.ElementTree as ET
+            if isinstance(file_source, bytes):
+                zf_ctx = zipfile.ZipFile(io.BytesIO(file_source), "r")
+            else:
+                zf_ctx = zipfile.ZipFile(file_source, "r")
+            with zf_ctx as zf:
+                if "word/document.xml" in zf.namelist():
+                    xml_bytes = zf.read("word/document.xml")
+                    root = ET.fromstring(xml_bytes)
+                    texts = [el.text for el in root.iter() if el.tag.endswith("}t") and el.text]
+                    if texts:
+                        return " ".join(texts).strip()
+        except Exception as zip_err:
+            logger.debug(f"DOCX XML zip extraction failed: {zip_err}")
+
         # Fallback to raw bytes printable text search
         try:
             if isinstance(file_source, str):

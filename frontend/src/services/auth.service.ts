@@ -36,6 +36,7 @@ export const AuthService = {
     first_name: string;
     last_name: string;
     role?: string;
+    company_name?: string;
   }): Promise<ApiResponse<{ token: string; user: User }>> => {
     try {
       // Step 1: Create the user account via POST /users
@@ -56,6 +57,18 @@ export const AuthService = {
       if (loginResponse.refresh_token) {
         localStorage.setItem("refresh_token", loginResponse.refresh_token);
       }
+      if (loginResponse.access_token) {
+        localStorage.setItem("token", loginResponse.access_token);
+      }
+
+      // Step 3: If recruiter provided a company name, create initial company record cleanly
+      if ((userData.role || "").toLowerCase() === "recruiter" && userData.company_name?.trim()) {
+        try {
+          await api.post("/companies", { name: userData.company_name.trim() });
+        } catch (compErr) {
+          console.warn("Initial company provisioning skipped:", compErr);
+        }
+      }
 
       return {
         success: true,
@@ -74,7 +87,8 @@ export const AuthService = {
 
   logout: async (): Promise<ApiResponse<void>> => {
     try {
-      await api.post("/auth/logout", {});
+      const refresh_token = typeof window !== "undefined" ? localStorage.getItem("refresh_token") : null;
+      await api.post("/auth/logout", refresh_token ? { refresh_token } : {});
     } catch {
       // Silently ignore logout API errors — always clear local state
     } finally {

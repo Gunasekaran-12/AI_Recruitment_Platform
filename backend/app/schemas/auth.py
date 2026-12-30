@@ -57,5 +57,20 @@ class ChangePasswordRequest(BaseModel):
     Schema for updating a user's password.
     """
     current_password: str = Field(..., description="The user's current password")
-    new_password: str = Field(..., min_length=6, description="The user's new password")
+    new_password: str = Field(..., min_length=8, description="The user's new password (minimum 8 characters)")
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: str | None = None
+    all_sessions: bool = False
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    email: EmailStr
+    reset_token: str = Field(..., min_length=6)
+    new_password: str = Field(..., min_length=8, max_length=72)
 

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status, WebSocket,
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
-from app.dependencies.auth import get_current_active_user, require_recruiter
+from app.dependencies.auth import get_current_active_user, require_hiring_team, require_recruiter
 from app.models.user import User
 from app.schemas.interview import (
     InterviewCreate,
@@ -20,9 +20,15 @@ from app.schemas.interview import (
     InterviewEvaluationResponse,
     InterviewEventCreate,
     InterviewEventResponse,
+    InterviewEventAppealRequest,
+    InterviewEventReviewRequest,
     BatchInterviewAssignRequest,
     BatchInterviewAssignResult,
     InterviewReassignRequest,
+    InterviewInviteRequest,
+    InterviewInvitationResponseRequest,
+    InterviewCancelRequest,
+    InterviewDecisionRequest,
 )
 from app.services.interview import InterviewService
 
@@ -83,6 +89,8 @@ async def reassign_interview(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_recruiter),
 ):
+    interview = await service.get_interview(db, interview_id)
+    _verify_interview_access(interview, current_user, staff_only=True)
     return await service.reassign_interview(
         db=db,
         interview_id=interview_id,
@@ -92,30 +100,154 @@ async def reassign_interview(
 
 
 
+@router.post(
+    "/invite",
+    response_model=InterviewResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Send Interview Invitation",
+    description="Invites a candidate to an AI Video interview. Requires Recruiter or Admin role."
+)
+async def invite_candidate(
+    invite_data: InterviewInviteRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_recruiter),
+):
+    return await service.invite_candidate(
+        db=db,
+        invite_data=invite_data,
+        recruiter_id=str(current_user.id)
+    )
+
+
+@router.post(
+    "/{interview_id}/respond-invitation",
+    response_model=InterviewResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Accept or Decline Interview Invitation",
+    description="Allows the candidate to accept or decline an interview invitation."
+)
+async def respond_interview_invitation(
+    interview_id: str,
+    response_data: InterviewInvitationResponseRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    return await service.respond_to_invitation(
+        db=db,
+        interview_id=interview_id,
+        candidate_id=str(current_user.id),
+        response_data=response_data
+    )
+
+
+@router.get(
+    "/my",
+    response_model=list[InterviewResponse],
+    summary="Get Current User's Interviews",
+    description="Returns interview sessions for the authenticated candidate or hiring team member."
+)
+async def get_my_interviews(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    user_role = (current_user.role or "").lower()
+    if user_role in ["admin", "hr_manager", "hiring_manager"]:
+        return await service.get_all_interviews(db, skip=0, limit=100)
+    if user_role == "recruiter":
+        return await service.get_recruiter_interviews(db, str(current_user.id))
+    return await service.get_candidate_interviews(db, str(current_user.id))
+
+
+def _verify_interview_access(interview, current_user: User, staff_only: bool = False) -> None:
+    role = (current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)).lower()
+    uid = str(current_user.id)
+    if role in ["admin", "hr_manager", "hiring_manager"]:
+        return
+    if role == "recruiter":
+        if str(interview.recruiter_id) == uid:
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to access or modify another recruiter's interview."
+        )
+    if staff_only or str(interview.candidate_id) != uid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to access this interview session."
+        )
+
+
 @router.get(
     "/{interview_id}",
     response_model=InterviewResponse,
     summary="Get Interview Details",
-    description="Requires authentication."
+    description="Requires ownership (candidate/recruiter) or Admin/HR/Hiring Manager role."
 )
 async def get_interview(
     interview_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    return await service.get_interview(db, interview_id)
+    interview = await service.get_interview(db, interview_id)
+    _verify_interview_access(interview, current_user)
+    return interview
+
+
+@router.post(
+    "/{interview_id}/cancel",
+    response_model=InterviewResponse,
+    summary="Cancel Interview Session",
+    description="Cancels an upcoming interview session, syncs application status, and notifies the other party."
+)
+async def cancel_interview(
+    interview_id: str,
+    payload: InterviewCancelRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    interview = await service.get_interview(db, interview_id)
+    _verify_interview_access(interview, current_user)
+    return await service.cancel_interview(
+        db=db,
+        interview_id=interview_id,
+        actor_user=current_user,
+        reason=payload.reason if payload else None,
+    )
+
+
+@router.post(
+    "/{interview_id}/decision",
+    response_model=InterviewResponse,
+    summary="Record Human Hiring Decision",
+    description="Allows authorized recruiters, HR managers, or hiring managers to record a human review decision."
+)
+async def record_hiring_decision(
+    interview_id: str,
+    payload: InterviewDecisionRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_hiring_team),
+):
+    interview = await service.get_interview(db, interview_id)
+    _verify_interview_access(interview, current_user, staff_only=True)
+    return await service.record_hiring_decision(
+        db=db,
+        interview_id=interview_id,
+        actor_user=current_user,
+        decision=payload.decision,
+        notes=payload.notes,
+    )
 
 
 @router.get(
     "/",
     summary="Get All Interviews",
-    description="Requires Recruiter or Admin role."
+    description="Requires Recruiter, HR Manager, Hiring Manager, or Admin role."
 )
 async def get_all_interviews(
     skip: int = Query(0, ge=0),
     limit: int = Query(10, ge=1),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_recruiter),
+    current_user: User = Depends(require_hiring_team),
 ):
     return await service.get_all_interviews(
         db,
@@ -136,6 +268,8 @@ async def update_interview(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_recruiter),
 ):
+    existing = await service.get_interview(db, interview_id)
+    _verify_interview_access(existing, current_user, staff_only=True)
     return await service.update_interview(
         db,
         interview_id,
@@ -153,6 +287,8 @@ async def delete_interview(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_recruiter),
 ):
+    existing = await service.get_interview(db, interview_id)
+    _verify_interview_access(existing, current_user, staff_only=True)
     return await service.delete_interview(
         db,
         interview_id,
@@ -169,8 +305,10 @@ async def add_feedback(
     interview_id: str,
     feedback: InterviewFeedback,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_recruiter),
+    current_user: User = Depends(require_hiring_team),
 ):
+    existing = await service.get_interview(db, interview_id)
+    _verify_interview_access(existing, current_user, staff_only=True)
     return await service.add_feedback(
         db,
         interview_id,
@@ -181,13 +319,19 @@ async def add_feedback(
 @router.get(
     "/candidate/{candidate_id}",
     summary="Get Candidate Interviews",
-    description="Requires authentication."
+    description="Requires candidate ownership or recruiter/admin role."
 )
 async def get_candidate_interviews(
     candidate_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    role = (current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)).lower()
+    if role == "candidate" and str(current_user.id) != str(candidate_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to view another candidate's interviews."
+        )
     return await service.get_candidate_interviews(
         db,
         candidate_id,
@@ -202,9 +346,11 @@ async def get_candidate_interviews(
 async def get_recruiter_interviews(
     recruiter_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_recruiter),
+    current_user: User = Depends(require_hiring_team),
 ):
     user_role = (current_user.role or "").lower()
+    if user_role in ["admin", "hr_manager", "hiring_manager"]:
+        return await service.get_all_interviews(db, skip=0, limit=100)
     if user_role == "recruiter" and str(current_user.id) != str(recruiter_id):
         recruiter_id = str(current_user.id)
     return await service.get_recruiter_interviews(
@@ -281,7 +427,7 @@ async def complete_interview_session(
     "/{interview_id}/transcript",
     response_model=InterviewTranscriptResponse,
     summary="Get Interview Transcript",
-    description="Requires authentication. Returns turn-by-turn question and answer transcript."
+    description="Requires ownership (candidate/recruiter) or Admin/HR/Hiring Manager role."
 )
 async def get_interview_transcript(
     interview_id: str,
@@ -289,11 +435,7 @@ async def get_interview_transcript(
     current_user: User = Depends(get_current_active_user),
 ):
     interview = await service.get_interview(db, interview_id)
-    if current_user.role == "candidate" and str(interview.candidate_id) != str(current_user.id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not authorized to view this candidate transcript."
-        )
+    _verify_interview_access(interview, current_user)
     return await service.get_interview_transcript(db, interview_id)
 
 
@@ -306,8 +448,10 @@ async def get_interview_transcript(
 async def get_interview_evaluation(
     interview_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_recruiter),
+    current_user: User = Depends(require_hiring_team),
 ):
+    interview = await service.get_interview(db, interview_id)
+    _verify_interview_access(interview, current_user, staff_only=True)
     return await service.get_interview_evaluation(db, interview_id)
 
 
@@ -324,57 +468,139 @@ async def log_interview_event(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    import hashlib
-    from sqlalchemy import select
-    from app.models.interview_event import InterviewEvent
+    from app.services.proctoring_service import ProctoringService
 
     interview = await service.get_interview(db, interview_id)
-    if current_user.role == "candidate" and str(interview.candidate_id) != str(current_user.id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not authorized to log events for this interview."
-        )
+    _verify_interview_access(interview, current_user)
 
-    # 1. Fetch previous event hash for hash-chaining
-    prev_evt_stmt = select(InterviewEvent).where(
-        InterviewEvent.interview_id == interview.id
-    ).order_by(InterviewEvent.created_at.desc()).limit(1)
-    prev_res = await db.execute(prev_evt_stmt)
-    prev_evt = prev_res.scalar_one_or_none()
-    previous_hash = prev_evt.event_hash if (prev_evt and prev_evt.event_hash) else "0" * 64
-
-    # 2. Compute current event SHA-256 hash
-    occ_str = str(event_data.occurred_at) if event_data.occurred_at else ""
-    hash_input = f"{previous_hash}:{interview.id}:{event_data.event_type}:{occ_str}:{event_data.severity}"
-    current_hash = hashlib.sha256(hash_input.encode("utf-8")).hexdigest()
-
-    # 3. Determine integrity signal classification
-    severity_str = (event_data.severity or "low").lower()
-    signal = "SUSPICIOUS" if severity_str == "high" else "WARNING" if severity_str == "medium" else "NORMAL"
-
-    event_obj = InterviewEvent(
-        interview_id=interview.id,
+    proctoring_svc = ProctoringService()
+    return await proctoring_svc.record_event(
+        db=db,
+        interview=interview,
         event_type=event_data.event_type,
-        severity=event_data.severity,
+        confidence_score=event_data.confidence_score,
         duration=event_data.duration,
         description=event_data.description,
-        event_metadata=event_data.event_metadata or event_data.metadata,
-        previous_hash=previous_hash,
-        event_hash=current_hash,
-        integrity_signal=signal,
+        metadata=event_data.event_metadata or event_data.metadata,
         occurred_at=event_data.occurred_at,
     )
-    db.add(event_obj)
 
-    # 4. Update interview overall integrity score if warning/suspicious
-    if signal == "SUSPICIOUS":
-        interview.integrity_score = max(0.0, float(interview.integrity_score or 100.0) - 15.0)
-    elif signal == "WARNING":
-        interview.integrity_score = max(0.0, float(interview.integrity_score or 100.0) - 5.0)
 
+@router.post(
+    "/{interview_id}/events/{event_id}/appeal",
+    response_model=InterviewEventResponse,
+    summary="Submit Candidate Explanation / Appeal for Proctoring Event",
+    description="Allows candidates to submit context or an appeal for a logged monitoring event."
+)
+async def appeal_interview_event(
+    interview_id: str,
+    event_id: str,
+    appeal: InterviewEventAppealRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    from sqlalchemy import select
+    from app.models.interview_event import InterviewEvent
+    from app.services.notification_service import NotificationService
+
+    interview = await service.get_interview(db, interview_id)
+    _verify_interview_access(interview, current_user)
+
+    evt_res = await db.execute(
+        select(InterviewEvent).where(
+            InterviewEvent.id == event_id,
+            InterviewEvent.interview_id == interview.id,
+        )
+    )
+    evt = evt_res.scalar_one_or_none()
+    if not evt:
+        raise HTTPException(status_code=404, detail="Proctoring event not found.")
+
+    curr_proc = (evt.processing_status or "RECORDED").upper()
+    if curr_proc in {"DISMISSED", "APPEAL_ACCEPTED"}:
+        raise HTTPException(status_code=400, detail="This event has already been resolved or dismissed.")
+    if curr_proc == "APPEALED":
+        raise HTTPException(status_code=409, detail="An appeal for this event is already pending review.")
+
+    evt.candidate_explanation = appeal.explanation
+    evt.processing_status = "APPEALED"
     await db.commit()
-    await db.refresh(event_obj)
-    return event_obj
+    await db.refresh(evt)
+
+    if interview.recruiter_id:
+        try:
+            await NotificationService().notify_user(
+                db=db,
+                user_id=str(interview.recruiter_id),
+                title="Candidate Proctoring Appeal Submitted",
+                message=f"Candidate submitted an explanation for event '{evt.event_type}'.",
+                notification_type="PROCTORING_APPEAL",
+                link=f"/recruiter/interviews/{interview.id}",
+            )
+        except Exception:
+            pass
+
+    return evt
+
+
+@router.patch(
+    "/{interview_id}/events/{event_id}/review",
+    response_model=InterviewEventResponse,
+    summary="Review Proctoring Event or Appeal",
+    description="Allows hiring team to dismiss or confirm proctoring events during human review."
+)
+async def review_interview_event(
+    interview_id: str,
+    event_id: str,
+    review: InterviewEventReviewRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_hiring_team),
+):
+    from sqlalchemy import select
+    from app.models.interview_event import InterviewEvent
+    from app.services.audit_log_service import AuditLogService
+    from app.services.proctoring_service import ProctoringService
+
+    interview = await service.get_interview(db, interview_id)
+    _verify_interview_access(interview, current_user, staff_only=True)
+
+    valid_statuses = {"DISMISSED", "CONFIRMED", "APPEAL_ACCEPTED", "APPEAL_REJECTED"}
+    target_status = (review.processing_status or "").strip().upper()
+    if target_status not in valid_statuses:
+        raise HTTPException(status_code=400, detail=f"Invalid review status. Allowed: {', '.join(sorted(valid_statuses))}")
+
+    evt_res = await db.execute(
+        select(InterviewEvent).where(
+            InterviewEvent.id == event_id,
+            InterviewEvent.interview_id == interview.id,
+        )
+    )
+    evt = evt_res.scalar_one_or_none()
+    if not evt:
+        raise HTTPException(status_code=404, detail="Proctoring event not found.")
+
+    evt.processing_status = target_status
+    evt.reviewed_by = str(current_user.id)
+    evt.review_notes = review.review_notes
+    await db.flush()
+
+    await ProctoringService().recompute_and_persist_score(db, interview)
+    await db.refresh(evt)
+
+    try:
+        await AuditLogService().log_event(
+            db=db,
+            action=f"PROCTORING_EVENT_{target_status}",
+            resource="InterviewEvent",
+            user_id=str(current_user.id),
+            user_email=current_user.email,
+            details=f"Reviewed event {evt.id} on interview {interview.id}: {target_status}",
+            status="SUCCESS",
+        )
+    except Exception:
+        pass
+
+    return evt
 
 
 @router.get(
@@ -386,9 +612,10 @@ async def log_interview_event(
 async def get_interview_events(
     interview_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_recruiter),
+    current_user: User = Depends(get_current_active_user),
 ):
     interview = await service.get_interview(db, interview_id)
+    _verify_interview_access(interview, current_user)
     return interview.events or []
 
 
@@ -414,8 +641,20 @@ async def recruiter_shadow_websocket(
         return
 
     payload = decode_token(token)
-    if not payload or payload.get("role") not in ["recruiter", "admin"]:
-        await websocket.send_json({"event": "error", "message": "Requires Recruiter or Admin role for Shadow Mode"})
+    role_val = str(payload.get("role", "")).lower() if payload else ""
+    if not payload or payload.get("type") != "access" or role_val not in ["recruiter", "hr_manager", "hiring_manager", "admin"]:
+        await websocket.send_json({"event": "error", "message": "Requires authorized hiring team access token for Shadow Mode"})
+        await websocket.close(code=4003)
+        return
+
+    interview = await service.get_interview(db, interview_id)
+    if not interview:
+        await websocket.send_json({"event": "error", "message": "Interview session not found"})
+        await websocket.close(code=4004)
+        return
+
+    if role_val == "recruiter" and str(interview.recruiter_id or "").lower() != str(payload.get("sub") or "").lower():
+        await websocket.send_json({"event": "error", "message": "Access denied: interview belongs to another recruiter."})
         await websocket.close(code=4003)
         return
 
@@ -478,10 +717,21 @@ async def interview_websocket_endpoint(
     candidate_id_str = str(interview.candidate_id) if interview.candidate_id else ""
     user_id_str = str(user_id) if user_id else ""
 
-    # Allow candidate, recruiter, or admin to access the interview session
-    if user_role == "candidate" and candidate_id_str and user_id_str:
-        if candidate_id_str.lower() != user_id_str.lower() and str(interview.recruiter_id or "").lower() != user_id_str.lower():
-            logger.info(f"Candidate {user_id_str} accessing interview session {interview_id}")
+    # Strictly enforce candidate/recruiter ownership before starting WebSocket session
+    if user_role == "candidate":
+        if not candidate_id_str or candidate_id_str.lower() != user_id_str.lower():
+            await websocket.send_json({"event": "error", "message": "Access denied: you are not assigned to this interview."})
+            await websocket.close(code=4003)
+            return
+    elif user_role == "recruiter":
+        if str(interview.recruiter_id or "").lower() != user_id_str.lower():
+            await websocket.send_json({"event": "error", "message": "Access denied: interview belongs to another recruiter."})
+            await websocket.close(code=4003)
+            return
+    elif user_role not in ["admin", "hr_manager", "hiring_manager"]:
+        await websocket.send_json({"event": "error", "message": "Unauthorized role for interview session."})
+        await websocket.close(code=4003)
+        return
 
     # 2b. Check candidate has at least one resume before starting
     if user_role == "candidate":
@@ -548,8 +798,8 @@ async def interview_websocket_endpoint(
             elif event_type == "run_code":
                 code_str = data.get("code", "")
                 lang_str = data.get("language", "python")
-                from app.services.code_sandbox_service import code_sandbox
-                sandbox_res = await code_sandbox.execute_code(code=code_str, language=lang_str)
+                from app.services.code_sandbox_service import code_sandbox_service
+                sandbox_res = await code_sandbox_service.execute_code(code=code_str, language=lang_str)
                 await websocket.send_json({
                     "event": "code_result",
                     "result": sandbox_res
@@ -584,12 +834,15 @@ async def interview_websocket_endpoint(
 async def run_interview_code(
     interview_id: str,
     payload: dict,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    interview = await service.get_interview(db, interview_id)
+    _verify_interview_access(interview, current_user)
     code_str = payload.get("code", "")
     lang_str = payload.get("language", "python")
-    from app.services.code_sandbox_service import code_sandbox
-    result = await code_sandbox.execute_code(code=code_str, language=lang_str)
+    from app.services.code_sandbox_service import code_sandbox_service
+    result = await code_sandbox_service.execute_code(code=code_str, language=lang_str)
     return {"status": "success", "result": result}
 
 

@@ -236,6 +236,10 @@ class InterviewRepository:
             existing.problem_solving_score = evaluation.problem_solving_score
             existing.relevance_score = evaluation.relevance_score
             existing.overall_score = evaluation.overall_score
+            existing.tone_sentiment_score = evaluation.tone_sentiment_score
+            existing.highlights_json = evaluation.highlights_json
+            existing.decision_tree_json = evaluation.decision_tree_json
+            existing.fairness_audit_notes = evaluation.fairness_audit_notes
             existing.strengths = evaluation.strengths
             existing.weaknesses = evaluation.weaknesses
             existing.recommendation = evaluation.recommendation

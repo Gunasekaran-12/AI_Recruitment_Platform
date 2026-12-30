@@ -120,6 +120,19 @@ class UserSettings(Base):
         nullable=False
     )
 
+    onboarding_state: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+        default=lambda: {
+            "prompted": False,
+            "choice": None,
+            "skipped": False,
+            "completed": False,
+            "current_step": 0,
+            "completed_steps": [],
+        }
+    )
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime,

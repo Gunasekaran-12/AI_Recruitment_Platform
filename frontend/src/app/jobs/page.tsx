@@ -220,6 +220,13 @@ export default function JobsPage() {
   // ================= API CALL =================
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const kw = new URLSearchParams(window.location.search).get("keyword");
+      if (kw) setSearchQuery(kw);
+    }
+  }, []);
+
+  useEffect(() => {
     loadJobs();
   }, [searchQuery, locationQuery, department, model, jobType, currentPage, sortBy]);
 
@@ -403,7 +410,7 @@ export default function JobsPage() {
       </div>
 
       {/* ================= HEADER / SEARCH / FILTERS ================= */}
-      <div className="bg-white border-b border-slate-100 px-6 py-8">
+      <div data-tour="jobs-browser" className="bg-white border-b border-slate-100 px-6 py-8">
         <div className="max-w-6xl mx-auto">
 
           <h1 className="text-3xl font-black text-slate-900">

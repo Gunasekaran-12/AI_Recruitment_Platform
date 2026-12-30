@@ -4,13 +4,23 @@ Authentication Endpoints
 API routes for user login, token refresh, current user profile, and logout.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.rate_limit import enforce_auth_rate_limit
 
 from app.dependencies.auth import get_current_active_user
 from app.database.session import get_db
 from app.models.user import User
-from app.schemas.auth import LoginRequest, RefreshTokenRequest, TokenResponse, ChangePasswordRequest
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
+    LoginRequest,
+    LogoutRequest,
+    RefreshTokenRequest,
+    ResetPasswordRequest,
+    TokenResponse,
+)
 from app.schemas.user import UserResponse
 from app.services.auth_service import AuthService
 
@@ -23,17 +33,19 @@ auth_service = AuthService()
     "/login",
     response_model=TokenResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(enforce_auth_rate_limit)],
     summary="Authenticate User & Obtain JWT Tokens",
     description="Verifies user credentials (email & password) and returns Access + Refresh tokens."
 )
 async def login(
     login_data: LoginRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db)
 ) -> TokenResponse:
     """
     User Login Endpoint.
     """
-    return await auth_service.login(db=db, login_data=login_data)
+    return await auth_service.login(db=db, login_data=login_data, request=request)
 
 
 @router.post(
@@ -88,13 +100,17 @@ async def get_me(
             profile_completeness = profile.profile_completeness
             availability_status = profile.availability_status
     elif user_role == "recruiter":
-        q = select(Company).where(Company.created_by == current_user.id)
+        q = select(Company).where(Company.created_by == current_user.id, Company.deleted_at.is_(None)).order_by(Company.created_at.desc()).limit(1)
         res = await db.execute(q)
-        company = res.scalar_one_or_none()
+        company = res.scalars().first()
         if company:
             company_name = company.name
             avatar_url = company.logo_url
             availability_status = "hiring" if company.status == "active" else "not_hiring"
+    elif user_role == "hr_manager":
+        availability_status = "hr_manager"
+    elif user_role == "hiring_manager":
+        availability_status = "hiring_manager"
     elif user_role == "admin":
         availability_status = "administrator"
 
@@ -118,17 +134,61 @@ async def get_me(
     "/logout",
     status_code=status.HTTP_200_OK,
     summary="Logout User",
-    description="Performs user logout. Instructs client to clear stored JWT tokens."
+    description="Revokes refresh session on server and instructs client to clear stored tokens."
 )
 async def logout(
+    logout_data: LogoutRequest | None = Body(default=None),
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ) -> dict[str, str]:
     """
     User Logout Endpoint.
     """
+    await auth_service.logout(
+        db=db,
+        user=current_user,
+        refresh_token=logout_data.refresh_token if logout_data else None,
+        all_sessions=bool(logout_data.all_sessions) if logout_data else False,
+    )
     return {
         "status": "success",
-        "message": "Successfully logged out. Please remove stored tokens from client storage."
+        "message": "Successfully logged out and session revoked."
+    }
+
+
+@router.post(
+    "/forgot-password",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+    summary="Request Password Reset",
+    description="Processes a password reset request with constant anti-enumeration response."
+)
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    await auth_service.request_password_reset(db=db, email=payload.email)
+    return {
+        "status": "success",
+        "message": "If an active account exists for that email, reset instructions have been processed."
+    }
+
+
+@router.post(
+    "/reset-password",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+    summary="Reset Password With Token",
+    description="Resets user password using a verified short-lived reset token and revokes sessions."
+)
+async def reset_password(
+    payload: ResetPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    await auth_service.reset_password(db=db, data=payload)
+    return {
+        "status": "success",
+        "message": "Password has been reset successfully. Please sign in with your new password."
     }
 
 

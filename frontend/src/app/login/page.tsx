@@ -168,7 +168,18 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              <Button variant="outline" fullWidth type="button" className="gap-2.5 h-11" size="md">
+              <Button
+                variant="outline"
+                fullWidth
+                type="button"
+                onClick={() =>
+                  setError(
+                    "Google OAuth SSO is not configured in this local environment. Please sign in with your email and password."
+                  )
+                }
+                className="gap-2.5 h-11"
+                size="md"
+              >
                 <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
                   <path
                     d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -192,7 +203,7 @@ export default function LoginPage() {
             </CardContent>
             <CardFooter className="flex justify-center border-t border-slate-50 pt-5">
               <p className="text-sm text-slate-600 font-medium">
-                Don't have an account?{' '}
+                Don&apos;t have an account?{' '}
                 <Link href="/register" className="font-bold text-primary-600 hover:text-primary-700 transition-colors">
                   Create an account
                 </Link>

@@ -35,9 +35,30 @@ const getNavItemsForRole = (role?: string) => {
       { label: 'Companies', href: '/company/profile', icon: Briefcase, badge: null },
       { label: 'Jobs', href: '/jobs', icon: Briefcase, badge: null },
       { label: 'Applications', href: '/candidate/applications', icon: FileText, badge: null },
-      { label: 'Interviews', href: '/candidate/interviews', icon: Calendar, badge: null },
+      { label: 'Interviews', href: '/recruiter/interviews', icon: Calendar, badge: null },
       { label: 'Analytics', href: '/analytics', icon: BarChart2, badge: null },
       { label: 'Audit Logs', href: '/admin/audit-logs', icon: Bell, badge: null },
+    ];
+  }
+
+  if (normalizedRole === 'hr_manager') {
+    return [
+      { label: 'HR Pipeline', href: '/hr/dashboard', icon: LayoutDashboard, badge: null },
+      { label: 'Jobs & Departments', href: '/jobs', icon: Briefcase, badge: null },
+      { label: 'Candidates', href: '/candidates', icon: Users, badge: null },
+      { label: 'Interviews & Approvals', href: '/recruiter/interviews', icon: Calendar, badge: null },
+      { label: 'Analytics', href: '/analytics', icon: BarChart2, badge: null },
+      { label: 'Notifications', href: '/candidate/notifications', icon: Bell, badge: null },
+    ];
+  }
+
+  if (normalizedRole === 'hiring_manager') {
+    return [
+      { label: 'Hiring Workspace', href: '/hiring-manager/dashboard', icon: LayoutDashboard, badge: null },
+      { label: 'Assigned Roles', href: '/jobs', icon: Briefcase, badge: null },
+      { label: 'Shortlisted Talent', href: '/candidates', icon: Users, badge: null },
+      { label: 'Interview Reports', href: '/recruiter/interviews', icon: Calendar, badge: null },
+      { label: 'Notifications', href: '/candidate/notifications', icon: Bell, badge: null },
     ];
   }
 
@@ -46,7 +67,7 @@ const getNavItemsForRole = (role?: string) => {
       { label: 'Dashboard', href: '/recruiter/dashboard', icon: LayoutDashboard, badge: null },
       { label: 'Jobs', href: '/jobs', icon: Briefcase, badge: null },
       { label: 'Candidates', href: '/candidates', icon: Users, badge: null },
-      { label: 'Interviews', href: '/candidate/interviews', icon: Calendar, badge: null },
+      { label: 'Interviews', href: '/recruiter/interviews', icon: Calendar, badge: null },
       { label: 'Analytics', href: '/analytics', icon: BarChart2, badge: null },
     ];
   }

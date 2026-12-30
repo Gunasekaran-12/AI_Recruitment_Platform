@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
-from app.dependencies.auth import get_current_active_user, require_candidate, require_recruiter
+from app.dependencies.auth import get_current_active_user, require_candidate, require_hiring_team, require_recruiter
 from app.models.user import User
 from app.schemas.candidate_profile import (
     CandidateProfileCreate,
@@ -167,7 +167,7 @@ async def search_candidates(
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_recruiter)
+    current_user: User = Depends(require_hiring_team)
 ) -> dict[str, Any]:
     """
     Search candidates endpoint.
@@ -198,7 +198,7 @@ async def search_candidates(
 async def get_candidate_resume_summary(
     candidate_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_recruiter)
+    current_user: User = Depends(require_hiring_team)
 ) -> dict:
     """
     Returns the latest AI resume analysis (skills, education, experience, ATS score)

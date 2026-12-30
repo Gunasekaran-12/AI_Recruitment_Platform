@@ -25,6 +25,20 @@ from app.schemas.job_application import (
 )
 
 
+VALID_APPLICATION_TRANSITIONS: dict[str, set[str]] = {
+    "APPLIED": {"APPLIED", "REVIEWING", "SHORTLISTED", "INVITED", "INTERVIEW_SCHEDULED", "REJECTED", "WITHDRAWN"},
+    "REVIEWING": {"REVIEWING", "SHORTLISTED", "INVITED", "INTERVIEW_SCHEDULED", "REJECTED", "WITHDRAWN"},
+    "SHORTLISTED": {"SHORTLISTED", "INVITED", "INTERVIEW_SCHEDULED", "OFFERED", "HIRED", "REJECTED", "WITHDRAWN"},
+    "INVITED": {"INVITED", "INTERVIEW_SCHEDULED", "SHORTLISTED", "REJECTED", "WITHDRAWN"},
+    "INTERVIEW_SCHEDULED": {"INTERVIEW_SCHEDULED", "INTERVIEWED", "SHORTLISTED", "OFFERED", "HIRED", "REJECTED", "WITHDRAWN"},
+    "INTERVIEWED": {"INTERVIEWED", "SHORTLISTED", "OFFERED", "HIRED", "REJECTED", "WITHDRAWN"},
+    "OFFERED": {"OFFERED", "HIRED", "REJECTED", "WITHDRAWN"},
+    "HIRED": {"HIRED"},
+    "REJECTED": {"REJECTED", "REVIEWING"},
+    "WITHDRAWN": {"WITHDRAWN"},
+}
+
+
 class JobApplicationService:
     """
     Service layer orchestrating JobApplication business logic and authorization.
@@ -205,7 +219,7 @@ class JobApplicationService:
                 detail="Job application not found."
             )
 
-        user_role_str = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+        user_role_str = (current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)).lower()
         if user_role_str == UserRole.CANDIDATE.value and application.candidate_id != current_user.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -237,8 +251,8 @@ class JobApplicationService:
                 detail="Job application not found."
             )
 
-        user_role_str = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
-        if user_role_str != UserRole.ADMIN.value and application.recruiter_id != current_user.id:
+        user_role_str = (current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)).lower()
+        if user_role_str not in [UserRole.ADMIN.value, UserRole.HR_MANAGER.value, UserRole.HIRING_MANAGER.value] and application.recruiter_id != current_user.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have permission to update this application."
@@ -269,7 +283,7 @@ class JobApplicationService:
                 detail="Job application not found."
             )
 
-        user_role_str = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+        user_role_str = (current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)).lower()
         
         # Candidate can withdraw status themselves
         if status_data.status == ApplicationStatus.WITHDRAWN:
@@ -279,14 +293,24 @@ class JobApplicationService:
                     detail="You are not authorized to withdraw this application."
                 )
         else:
-            if user_role_str != UserRole.ADMIN.value and application.recruiter_id != current_user.id:
+            if user_role_str not in [UserRole.ADMIN.value, UserRole.HR_MANAGER.value, UserRole.HIRING_MANAGER.value] and application.recruiter_id != current_user.id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Only the posting recruiter or an admin can transition application status."
+                    detail="Only the posting recruiter, hiring team, or an admin can transition application status."
                 )
 
+        # Formal State Machine Validation
+        current_status = (application.status or "APPLIED").upper()
+        target_status = status_data.status.value.upper()
+        allowed_targets = VALID_APPLICATION_TRANSITIONS.get(current_status, set())
+        if target_status not in allowed_targets:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid application status transition from '{current_status}' to '{target_status}'."
+            )
+
         payload = {
-            "status": status_data.status.value,
+            "status": target_status,
             "reviewed_at": datetime.utcnow()
         }
         if status_data.recruiter_notes is not None:
@@ -296,21 +320,40 @@ class JobApplicationService:
 
         updated_app = await self.application_repo.update(db, application, payload)
 
+        # Audit Log Trail for critical hiring decisions
+        try:
+            from app.services.audit_log_service import AuditLogService
+            await AuditLogService().log_event(
+                db=db,
+                action=f"APPLICATION_STATUS_{target_status}",
+                resource="JobApplication",
+                user_id=str(current_user.id),
+                user_email=current_user.email,
+                details=f"Transitioned application {application.id} from {current_status} to {target_status}",
+                status="SUCCESS",
+            )
+        except Exception:
+            pass
+
         # Dispatch status update notification to Candidate
         try:
             from app.services.notification_service import NotificationService
             notification_svc = NotificationService()
-            status_str = status_data.status.value.upper()
+            status_str = target_status
             job_title = application.job.title if hasattr(application, "job") and application.job else "Position"
             
-            if status_str in ["SHORTLISTED", "HIRED", "REJECTED"]:
+            if status_str in ["REVIEWING", "SHORTLISTED", "OFFERED", "HIRED", "REJECTED"]:
                 title_map = {
+                    "REVIEWING": "Application Under Review",
                     "SHORTLISTED": "Application Shortlisted!",
+                    "OFFERED": "Job Offer Extended!",
                     "HIRED": "Congratulations! You are Hired!",
                     "REJECTED": "Application Status Update"
                 }
                 msg_map = {
+                    "REVIEWING": f"Your application for '{job_title}' is currently under review by the hiring team.",
                     "SHORTLISTED": f"Great news! Your application for '{job_title}' has been shortlisted.",
+                    "OFFERED": f"Congratulations! An official offer has been extended for '{job_title}'.",
                     "HIRED": f"Congratulations! You have been selected and HIRED for '{job_title}'.",
                     "REJECTED": f"Your application status for '{job_title}' has been updated to REJECTED."
                 }
@@ -395,6 +438,7 @@ class JobApplicationService:
             elif user_role_str == "recruiter":
                 # Force recruiter to only list applications belonging to them
                 effective_recruiter_id = current_user.id
+            # hr_manager, hiring_manager, admin can view full pipeline across company/assigned roles
 
         applications, total = await self.application_repo.list_and_search(
             db=db,

@@ -15,6 +15,12 @@ const RecruiterDashboard = dynamic(() => import("@/components/dashboards/Recruit
 const AdminDashboard = dynamic(() => import("@/components/dashboards/AdminDashboard"), {
   loading: () => <DashboardSkeleton />,
 });
+const HRManagerDashboard = dynamic(() => import("@/components/dashboards/HRManagerDashboard"), {
+  loading: () => <DashboardSkeleton />,
+});
+const HiringManagerDashboard = dynamic(() => import("@/components/dashboards/HiringManagerDashboard"), {
+  loading: () => <DashboardSkeleton />,
+});
 
 function DashboardSkeleton() {
   return (
@@ -42,6 +48,8 @@ export default function DashboardPage() {
   const role = user.role?.toLowerCase() || "candidate";
 
   if (role === "admin") return <AdminDashboard />;
+  if (role === "hr_manager") return <HRManagerDashboard />;
+  if (role === "hiring_manager") return <HiringManagerDashboard />;
   if (role === "recruiter") return <RecruiterDashboard />;
   return <CandidateDashboard />;
 }

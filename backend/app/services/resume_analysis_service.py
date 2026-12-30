@@ -120,16 +120,23 @@ class ResumeAnalysisService:
         return ResumeAnalysisResponse.model_validate(analysis)
 
     async def _verify_resume_access(self, db: AsyncSession, resume: any, user: User) -> None:
-        """Verify access control."""
-        user_role_str = user.role.value if hasattr(user.role, "value") else str(user.role)
-        if user_role_str == UserRole.ADMIN.value or resume.candidate_id == user.id:
+        """Verify access control across candidate owner, assigned recruiter, and hiring leadership."""
+        from sqlalchemy import select
+        from app.models.job_application import JobApplication
+
+        user_role_str = (user.role.value if hasattr(user.role, "value") else str(user.role)).lower()
+        if user_role_str in {UserRole.ADMIN.value, UserRole.HR_MANAGER.value, UserRole.HIRING_MANAGER.value} or str(resume.candidate_id) == str(user.id):
             return
 
         if user_role_str == UserRole.RECRUITER.value:
-            apps, total = await self.application_repo.list_and_search(db=db, recruiter_id=user.id, page=1, size=1)
-            for app in apps:
-                if app.resume_id == resume.id:
-                    return
+            stmt = select(JobApplication.id).where(
+                JobApplication.resume_id == resume.id,
+                JobApplication.recruiter_id == str(user.id),
+                JobApplication.deleted_at.is_(None),
+            ).limit(1)
+            res = await db.execute(stmt)
+            if res.scalar_one_or_none() is not None:
+                return
 
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

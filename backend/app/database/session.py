@@ -47,6 +47,10 @@ async_engine = create_async_engine(
     future=True,
 )
 
+# Backward-compatibility alias
+engine = async_engine
+
+
 
 # ─────────────────────────────────────────
 # Session Factory

@@ -41,6 +41,20 @@ DEFAULT_USERS = [
         "last_name": "Candidate",
         "role": UserRole.CANDIDATE,
     },
+    {
+        "email": "hr@gmail.com",
+        "password": "password123",
+        "first_name": "Priya",
+        "last_name": "HR Manager",
+        "role": UserRole.HR_MANAGER,
+    },
+    {
+        "email": "manager@gmail.com",
+        "password": "password123",
+        "first_name": "Vikram",
+        "last_name": "Hiring Manager",
+        "role": UserRole.HIRING_MANAGER,
+    },
 ]
 
 

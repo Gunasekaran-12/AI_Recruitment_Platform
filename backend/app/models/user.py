@@ -18,6 +18,8 @@ from app.database.base import Base
 class UserRole(str, Enum):
     ADMIN = "admin"
     RECRUITER = "recruiter"
+    HR_MANAGER = "hr_manager"
+    HIRING_MANAGER = "hiring_manager"
     CANDIDATE = "candidate"
 
 

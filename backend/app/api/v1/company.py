@@ -123,6 +123,23 @@ async def list_companies(
 
 
 @router.get(
+    "/me",
+    response_model=CompanyResponse | None,
+    status_code=status.HTTP_200_OK,
+    summary="Get My Company",
+    description="Retrieves the company owned/created by the logged-in recruiter."
+)
+async def get_my_company(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_recruiter)
+) -> CompanyResponse | None:
+    """
+    Get logged-in recruiter's company.
+    """
+    return await company_service.get_my_company(db=db, current_user=current_user)
+
+
+@router.get(
     "/{company_id}",
     response_model=CompanyResponse,
     status_code=status.HTTP_200_OK,

@@ -15,6 +15,7 @@ from app.api.v1.audit_logs import router as audit_logs_router
 
 from app.api.v1.notification import router as notification_router
 from app.api.v1.health_deep import router as health_deep_router
+from app.api.v1.onboarding import router as onboarding_router
 
 v1_router = APIRouter()
 
@@ -32,6 +33,7 @@ v1_router.include_router(analytics_router)
 v1_router.include_router(settings_router)
 v1_router.include_router(audit_logs_router)
 v1_router.include_router(notification_router)
+v1_router.include_router(onboarding_router)
 
 
 

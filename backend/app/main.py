@@ -7,8 +7,10 @@ FastAPI Application Entry Point
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.core.config import get_settings
 from app.database.session import (
@@ -65,6 +67,19 @@ async def lifespan(app: FastAPI):
                     ("interviews", "duration", "INT DEFAULT 0 NULL"),
                     ("interviews", "current_question", "INT DEFAULT 0 NULL"),
                     ("interviews", "total_questions", "INT DEFAULT 6 NULL"),
+                    ("interviews", "invited_at", "DATETIME NULL"),
+                    ("interviews", "responded_at", "DATETIME NULL"),
+                    ("interviews", "expires_at", "DATETIME NULL"),
+                    ("interviews", "timezone", "VARCHAR(64) DEFAULT 'UTC' NOT NULL"),
+                    ("interviews", "screen_share_required", "TINYINT(1) DEFAULT 0 NOT NULL"),
+                    ("interviews", "candidate_notes", "TEXT NULL"),
+                    ("interview_events", "candidate_id", "VARCHAR(36) NULL"),
+                    ("interview_events", "confidence_score", "FLOAT NULL"),
+                    ("interview_events", "processing_status", "VARCHAR(30) DEFAULT 'RECORDED' NOT NULL"),
+                    ("interview_events", "candidate_explanation", "TEXT NULL"),
+                    ("interview_events", "reviewed_by", "VARCHAR(36) NULL"),
+                    ("interview_events", "review_notes", "TEXT NULL"),
+                    ("user_settings", "onboarding_state", "JSON NULL"),
                 ]
                 for table, col, col_type in columns_to_add:
                     try:
@@ -104,6 +119,21 @@ register_exception_handlers(app)
 # Middleware Configuration
 # ==============================
 
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("X-XSS-Protection", "1; mode=block")
+        return response
+
+
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=settings.TRUSTED_HOSTS if settings.ENVIRONMENT == "production" else ["*"]
+)
 app.add_middleware(
     RequestLoggingMiddleware
 )

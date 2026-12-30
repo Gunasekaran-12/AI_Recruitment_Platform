@@ -119,7 +119,7 @@ export default function CandidateApplicationsPage() {
         <div className="max-w-6xl mx-auto space-y-6">
           
           {/* Page Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div data-tour="applications-list" className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h1 className="text-3xl font-black text-slate-900">My Applications</h1>
               <p className="text-sm text-slate-500 mt-1">Track and manage your submitted job applications.</p>
